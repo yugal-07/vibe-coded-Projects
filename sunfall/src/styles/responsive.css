@@ -1,0 +1,583 @@
+/* ══════════════════════════════════════════════════════════════
+   NEONFALL // RESPONSIVE — overrides layered after base / hud / menu / overlays.
+   Order: global → ≤1280/≤760h → ≤700h → ≤1080 → ≤900 → ≤820
+          → coarse → ≤600 → ≤380 → ≤520h landscape → reduced motion.
+   ══════════════════════════════════════════════════════════════ */
+
+/* ───────────── Global overflow + viewport guards ───────────── */
+html,
+body {
+  max-width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+#app {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* The menu screen scrolls as one column; its chrome must never shrink */
+.menu__top,
+.menu__footer {
+  flex-shrink: 0;
+}
+
+/* Grid/flex children may never force horizontal overflow */
+.menu__main > *,
+.menu__records > *,
+.menu__hangar,
+.skin-list > *,
+.results > *,
+.results__grid > *,
+.results__hero > *,
+.results__actions > * {
+  min-width: 0;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   1 • LAPTOPS / SHORT WINDOWS — ≤1280px wide OR ≤760px tall
+   Compact menu spacing so 720p fits without scrolling; the live 3D
+   backdrop stays visible (only translucent scrims are touched).
+   ══════════════════════════════════════════════════════════════ */
+@media (max-width: 1280px), (max-height: 760px) {
+  .screen--menu {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Grow with content (never shrink) so .screen--menu scrolls instead of crushing rows */
+  .menu__main {
+    flex: 1 0 auto;
+    gap: clamp(18px, 2.4vw, 34px);
+    padding: 0 clamp(18px, 3.6vw, 56px) 14px;
+  }
+
+  .menu__top { padding: 14px clamp(18px, 3vw, 44px); }
+  .menu__footer { padding: 8px clamp(18px, 3vw, 44px) 10px; }
+
+  /* .menu__hero is block flow: tighten the rhythm via child margins */
+  .menu__eyebrow { margin-bottom: 6px; font-size: 11px; letter-spacing: .2em; }
+
+  /* Height-capped + container-relative so the wordmark fits 720p and never overflows its card */
+  .screen--menu .menu__title {
+    margin: 0 0 2px -0.04em;
+    font-size: clamp(38px, min(14cqi, 11.5vh), 96px);
+    line-height: .8;
+  }
+
+  .menu__subtitle { margin: 2px 0 8px; font-size: clamp(14px, 1.5vw, 20px); }
+  .menu__tagline { font-size: 14px; }
+
+  .menu__actions { gap: 10px; margin: 12px 0; }
+  .menu__actions .btn--xl { min-height: 60px; padding: 0 24px; }
+  .menu__actions .btn--lg { min-height: 48px; padding: 0 22px; }
+
+  .menu__records { margin-bottom: 12px; }
+  .record { padding: 9px 11px 10px; }
+  .record__value { font-size: clamp(16px, 1.5vw, 21px); }
+
+  .menu__controls { gap: 8px 14px; }
+  .menu__controls span { font-size: 11px; }
+
+  .menu__hangar { padding: 14px 16px; }
+  .hangar__head { margin-bottom: 10px; gap: 8px; }
+  .hangar__title { font-size: clamp(14px, 1.3vw, 17px); }
+  .skin-list { gap: 8px; }
+  .skin-card { min-height: 58px; padding: 8px 10px; }
+  .skin-detail { margin-top: 10px; padding-top: 10px; gap: 10px; }
+  .skin-detail__swatch { width: 44px; height: 44px; }
+
+  /* HUD slightly smaller so 720p stays breathable */
+  .hud-score__value { font-size: clamp(30px, 2.9vw, 40px); }
+  .hud-speed__value { font-size: clamp(42px, 4.4vw, 62px); }
+  .hud-hint { padding: 6px 14px; font-size: 11px; }
+  .sector-banner__name { font-size: clamp(24px, 3vw, 38px); }
+  .countdown__number { font-size: clamp(110px, 20vw, 220px); }
+}
+
+/* Short screens: drop the keyboard strip so CTA + records + hangar keep the room */
+@media (max-height: 700px) {
+  .menu__controls { display: none; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   2 • TABLETS / SMALL WINDOWS — ≤1080px
+   Menu and results collapse to one column and scroll cleanly.
+   ══════════════════════════════════════════════════════════════ */
+@media (max-width: 1080px) {
+  .screen--menu {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .menu__main {
+    flex: 1 0 auto;
+    grid-template-columns: 1fr;
+    align-items: start;
+    align-content: start;
+    justify-items: stretch;
+    gap: 18px;
+    padding: 0 clamp(16px, 4vw, 40px) 16px;
+  }
+
+  .menu__top { padding: 12px clamp(16px, 4vw, 40px) 8px; }
+  .menu__footer { padding: 8px clamp(16px, 4vw, 40px) calc(10px + env(safe-area-inset-bottom, 0px)); }
+
+  .menu__eyebrow { margin-bottom: 6px; }
+
+  .screen--menu .menu__title {
+    font-size: clamp(40px, min(15cqi, 12.5vh), 104px);
+    line-height: .8;
+  }
+
+  .menu__subtitle { margin: 4px 0 10px; }
+  .menu__actions { margin: 14px 0; }
+  .menu__records { margin-bottom: 14px; }
+
+  /* Hangar stacks under the hero, left-aligned with it */
+  .menu__hangar {
+    width: 100%;
+    max-width: 640px;
+    justify-self: stretch;
+  }
+
+  .menu__records { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* Stronger (still translucent) scrim when this sheet wins the cascade.
+     (temple-fixes.css currently sets a lighter !important scrim so the live 3D scene reads through.) */
+  .screen--menu .menu__backdrop { background-color: rgba(18, 13, 9, .78); }
+
+  /* Results: main card first, leaderboard below */
+  .results { grid-template-columns: 1fr; gap: 16px; }
+  .results__main { order: 1; }
+  .results__board { order: 2; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   8 • MODALS ON SMALL SCREENS — ≤900px
+   Top-align the panel and let the modal itself scroll so tall
+   dialogs (How To, Settings) never clip off the top.
+   ══════════════════════════════════════════════════════════════ */
+@media (max-width: 900px) {
+  .modal.is-open {
+    align-items: start;
+    justify-items: center;
+    padding: 16px;
+  }
+
+  .modal__panel { max-height: none; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   3 • SMALL TABLETS / LARGE PHONES — ≤820px
+   Compact HUD, single-column how-to, 2-up result tiles.
+   ══════════════════════════════════════════════════════════════ */
+@media (max-width: 820px) {
+  /* ── HUD scale ── */
+  .hud { --h-pad: 12px; }
+  .hud__corner { gap: 8px; }
+  .hud__corner--tr { gap: 10px; }
+
+  .hud-sector { min-width: 0; padding: 8px 12px 9px 11px; gap: 3px; }
+  .hud-sector__eyebrow { font-size: 9px; letter-spacing: .22em; }
+  .hud-sector__name { font-size: 13px; }
+  .hud-sector__track { width: 112px; margin-top: 3px; }
+
+  .hud-stat { gap: 7px; padding: 5px 9px 6px 9px; }
+  .hud-stat__label { font-size: 9px; letter-spacing: .2em; }
+  .hud-stat__value { font-size: 14px; }
+
+  .hud-score { padding: 7px 18px 8px; gap: 1px; }
+  .hud-score__label { font-size: 10px; }
+  .hud-score__value { font-size: 26px; }
+  .hud-score__mult { min-width: 42px; padding: 2px 8px; font-size: 14px; }
+
+  /* Scoped to .hud so later theme tuning can't widen the chain past the compact HUD */
+  .hud .hud-chain { width: min(140px, 30vw); gap: 3px; }
+  .hud-chain__label { font-size: 9px; letter-spacing: .2em; }
+
+  .hud-pause { width: 40px; height: 40px; }
+  .hud-pause svg { width: 19px; height: 19px; }
+  .hud-mini { padding-left: 9px; gap: 2px; }
+  .hud-mini__value { font-size: 14px; }
+
+  .hud-gauge--boost { width: clamp(150px, 40vw, 200px); padding: 8px 11px; gap: 6px; }
+  .hud-gauge__label { font-size: 10px; letter-spacing: .24em; }
+  .hud-gauge__num { font-size: 15px; }
+  .hud-gauge__bar { height: 10px; }
+  .hud-gauge__hint { display: none; }
+  .hud-shield { gap: 8px; }
+  .shield-pip { width: 24px; height: 7px; }
+
+  .hud-speed { padding: 5px 10px 6px 14px; gap: 4px; }
+  .hud-speed__value { font-size: 38px; }
+  .hud-speed__unit { font-size: 10px; letter-spacing: .18em; }
+  .hud-speed__bar { width: min(130px, 34vw); }
+  .hud-speed__mode { font-size: 10px; letter-spacing: .24em; }
+
+  .hud-hint { display: none; }
+
+  /* Popups re-center via the independent `translate` property (the keyframes own `transform`) */
+  .popup { top: 30%; left: 50%; translate: -50% 0; }
+  .popup[data-lane] { margin-left: 0; }
+
+  .sector-banner { top: 24%; padding: 10px 20px; }
+  .sector-banner__name { font-size: clamp(22px, 4.6vw, 34px); }
+
+  /* ── Overlays ── */
+  .modal { padding: 16px; }
+  .modal__head { padding: 16px 16px 12px; gap: 10px; }
+  .modal__body { padding: 14px 16px; }
+  .modal__foot { padding: 12px 16px 14px; gap: 10px; }
+
+  .howto { grid-template-columns: 1fr; gap: 20px; }
+
+  .results__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .results__hero { flex-wrap: wrap; gap: 12px; }
+  .results__actions { gap: 10px; }
+  .results__actions .btn--xl { flex: 1 1 auto; min-width: 0; }
+  .results__board { order: 2; }
+  .board__list { max-height: none; }
+
+  .pause-card { padding: 20px; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   6 • COARSE POINTERS / TOUCH
+   Touch-controls visibility stays owned by hud.css; here we only
+   enforce 44px targets and lift the pad clear of the bottom HUD.
+   ══════════════════════════════════════════════════════════════ */
+@media (hover: none), (pointer: coarse) {
+  .hud-hint,
+  .hud-gauge__hint,
+  .menu__controls { display: none; }
+
+  .btn,
+  .hud-pause,
+  .touch-btn,
+  .segmented__btn,
+  .skin-card,
+  .switch {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Steer/actions sit 96px up so they never cover the boost gauge + shield cards */
+  .touch-controls {
+    z-index: 26;
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 0;
+    padding-left: calc(12px + env(safe-area-inset-left, 0px));
+    padding-right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+
+  .touch-btn { opacity: .92; }
+  .touch-btn--boost { opacity: 1; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   4 • PHONES — ≤600px
+   Full-width menu actions, 2×2 records, 1-up skins, compact HUD.
+   ══════════════════════════════════════════════════════════════ */
+@media (max-width: 600px) {
+  /* ── Menu chrome ── */
+  .menu__top {
+    padding: max(10px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px))
+      8px max(14px, env(safe-area-inset-left, 0px));
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .menu__main {
+    padding: 0 max(14px, env(safe-area-inset-right, 0px)) 12px max(14px, env(safe-area-inset-left, 0px));
+    gap: 14px;
+  }
+  .menu__footer {
+    padding: 8px max(14px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px))
+      max(14px, env(safe-area-inset-left, 0px));
+  }
+
+  .brand { gap: 8px; }
+  .brand .logo-mark { width: 28px; height: 28px; }
+  .brand__text { font-size: 15px; letter-spacing: .1em; }
+
+  .menu__nav { flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+  .menu__nav .btn { padding: 0 10px; font-size: 10px; letter-spacing: .08em; }
+
+  .menu__eyebrow { margin-bottom: 4px; font-size: 9px; letter-spacing: .16em; }
+
+  /* Still container-relative: the wordmark always fits inside the hero card at any phone width */
+  .screen--menu .menu__title {
+    margin: 0 0 2px;
+    font-size: clamp(40px, 17cqi, 100px);
+    line-height: .84;
+  }
+  .menu__subtitle { margin: 2px 0 8px; font-size: 14px; letter-spacing: .4em; }
+  .menu__tagline { font-size: 13px; }
+
+  .menu__actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+    margin: 12px 0;
+  }
+  .menu__actions .btn { width: 100%; }
+  .menu__actions .btn--xl { min-height: 60px; padding: 0 18px; font-size: 15px; }
+  .menu__actions .btn--lg { min-height: 48px; }
+
+  .menu__records { gap: 1px; margin-bottom: 6px; }
+  .record { padding: 8px 10px 9px; }
+  .record__label { font-size: 9px; letter-spacing: .12em; }
+  .record__value { font-size: clamp(16px, 5vw, 20px); }
+
+  .menu__hangar { padding: 14px 12px; }
+  .hangar__head { flex-wrap: wrap; align-items: center; margin-bottom: 10px; gap: 4px 8px; }
+  .hangar__title { font-size: 15px; }
+  .hangar__progress { font-size: 11px; }
+  .skin-list { grid-template-columns: 1fr; gap: 8px; }
+  .skin-card { min-height: 56px; padding: 10px 12px; }
+  .skin-detail { margin-top: 10px; padding-top: 10px; gap: 10px; }
+  .skin-detail__swatch { width: 42px; height: 42px; }
+
+  .menu__footer .menu__version { display: none; }
+
+  /* ── HUD compact ── */
+  .hud { --h-pad: 10px; }
+  .hud__corner { gap: 6px; }
+  .hud__corner--tr { gap: 6px; }
+
+  /* Fixed narrow card keeps the top row clear of the centered score even with long sector names */
+  .hud-sector { width: 110px; max-width: 110px; padding: 6px 8px 7px 7px; gap: 2px; }
+  .hud-sector__eyebrow { font-size: 8px; letter-spacing: .18em; }
+  .hud-sector__name { font-size: 10px; letter-spacing: .02em; white-space: normal; }
+  .hud-sector__track { width: 100%; max-width: 84px; height: 3px; margin-top: 3px; }
+
+  .hud-stat { padding: 4px 6px 5px 7px; gap: 5px; }
+  .hud-stat__label { font-size: 8px; letter-spacing: .16em; }
+  .hud-stat__value { font-size: 12px; }
+  /* Distance keeps its unit ("2,340 m"); drop the label so the card stays clear of the score */
+  .hud__corner--tl .hud-stat__label { display: none; }
+
+  .hud__center-top { gap: 4px; }
+  .hud-score { padding: 5px 8px 6px; }
+  .hud-score__label { font-size: 9px; letter-spacing: .3em; }
+  .hud-score__value { font-size: 20px; }
+  .hud-score__mult { min-width: 34px; padding: 1px 7px; font-size: 12px; }
+  .hud .hud-chain { width: min(120px, 30vw); gap: 2px; }
+  .hud-chain__bar { height: 5px; }
+  .hud-chain__label { font-size: 8px; letter-spacing: .16em; }
+
+  .hud-pause { width: 38px; height: 38px; }
+  .hud-pause svg { width: 18px; height: 18px; }
+  /* TIME repeats on the results card; drop it so score / pause / shards fit the top row */
+  .hud__corner--tr .hud-mini:last-child { display: none; }
+  .hud-mini { padding-left: 7px; }
+  .hud-mini__value { font-size: 12px; }
+
+  .hud-gauge--boost { width: clamp(140px, 44vw, 185px); padding: 7px 9px; gap: 5px; }
+  .hud-gauge__label { font-size: 9px; letter-spacing: .2em; }
+  .hud-gauge__num { font-size: 14px; }
+  .hud-gauge__bar { height: 9px; }
+  .hud-shield { gap: 6px; }
+  .shield-pip { width: 20px; height: 6px; }
+
+  .hud-speed { padding: 4px 8px 5px 11px; gap: 3px; }
+  .hud-speed__value { font-size: 32px; }
+  .hud-speed__unit { font-size: 8px; letter-spacing: .14em; }
+  .hud-speed__bar { width: min(108px, 30vw); height: 4px; }
+  .hud-speed__mode { font-size: 8px; letter-spacing: .18em; }
+
+  .sector-banner { top: 26%; padding: 10px 14px; gap: 2px; }
+  .sector-banner__name { font-size: 22px; }
+  .sector-banner__tagline { font-size: 11px; }
+  .sector-banner__kicker { font-size: 9px; }
+
+  .popup { top: 30%; }
+
+  .countdown { gap: 8px; padding: 16px; }
+  .countdown__number { font-size: clamp(120px, 34vw, 200px); }
+  .countdown__kicker { font-size: 10px; letter-spacing: .3em; gap: 10px; }
+  .countdown__sub { font-size: 12px; letter-spacing: .2em; }
+
+  /* ── Overlays ── */
+  .results__grade { font-size: clamp(56px, 18vw, 72px); }
+  .results__hero { gap: 10px; }
+  .results__actions { flex-direction: column; align-items: stretch; }
+  .results__actions .btn { width: 100%; }
+  .results__actions .btn--xl { min-height: 58px; }
+
+  .pause-card { padding: 16px; }
+
+  .setting-row--inline,
+  .setting-row--danger {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  /* ── Touch controls: 60px, ≥44px secondary, fits a 320px screen ── */
+  .touch-controls {
+    gap: 4px;
+    padding-left: calc(8px + env(safe-area-inset-left, 0px));
+    padding-right: calc(8px + env(safe-area-inset-right, 0px));
+  }
+  .touch-controls__steer { gap: 6px; }
+  .touch-controls__actions { gap: 6px; }
+  .touch-btn { width: 60px; height: 60px; font-size: 18px; }
+  .touch-btn--sm { width: 44px; height: 44px; font-size: 9px; }
+  .touch-btn--boost { width: 72px; height: 60px; font-size: 11px; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   4b • VERY NARROW PHONES — ≤380px (trim the top HUD row)
+   ══════════════════════════════════════════════════════════════ */
+@media (max-width: 380px) {
+  .hud-sector { width: 98px; max-width: 98px; }
+  .hud-score { padding: 4px 6px 5px; }
+  .hud-score__value { font-size: 18px; }
+  .hud .hud__corner--tr { gap: 6px; }
+  .hud .hud__corner--tr .hud-mini { min-width: 46px; padding: 4px 5px 5px; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   5 • LANDSCAPE PHONES — short landscape viewports (≤520px tall)
+   Scrollable compact menu (title + actions + hangar), HUD ≈0.82,
+   touch controls 52px above the bottom safe area.
+   ══════════════════════════════════════════════════════════════ */
+@media (max-height: 520px) and (orientation: landscape) {
+  .screen--menu {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .menu__top { padding: 6px max(14px, env(safe-area-inset-right, 0px)) 4px max(14px, env(safe-area-inset-left, 0px)); }
+  .menu__main {
+    flex: 1 0 auto;
+    gap: 12px;
+    padding: 0 max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px));
+  }
+
+  .brand { gap: 8px; }
+  .brand .logo-mark { width: 24px; height: 24px; }
+  .brand__text { font-size: 14px; }
+  .menu__nav .btn { padding: 0 10px; font-size: 10px; }
+
+  .menu__eyebrow { margin-bottom: 4px; font-size: 9px; letter-spacing: .16em; }
+  /* Fixed 48px stays inside the padded hero card on 560px+ landscape phones */
+  .screen--menu .menu__title { margin: 0 0 2px; font-size: 48px; line-height: .9; }
+  .menu__subtitle { margin: 2px 0 6px; font-size: 13px; letter-spacing: .34em; }
+  .menu__tagline { font-size: 11px; }
+
+  .menu__records,
+  .menu__controls,
+  .menu__footer { display: none; }
+
+  .menu__actions { gap: 8px; margin: 8px 0; }
+  .menu__actions .btn--xl { min-height: 48px; padding: 0 18px; gap: 10px; font-size: 14px; }
+  .menu__actions .btn--xl .btn__icon { width: 30px; height: 30px; }
+  .menu__actions .btn--xl .btn__icon svg { width: 16px; height: 16px; }
+  .menu__actions .btn--lg { min-height: 44px; padding: 0 18px; font-size: 12px; }
+
+  .menu__hangar { padding: 10px 12px; }
+  .hangar__head { margin-bottom: 8px; gap: 6px; }
+  .hangar__title { font-size: 14px; }
+  .skin-list { gap: 6px; }
+  .skin-card { min-height: 52px; padding: 7px 9px; }
+  .skin-detail { margin-top: 8px; padding-top: 8px; gap: 8px; }
+  .skin-detail__swatch { width: 36px; height: 36px; }
+  .skin-detail__copy p { font-size: 12px; }
+
+  /* ── HUD ≈0.82 scale ── */
+  .hud { --h-pad: 8px; }
+  .hud__corner { gap: 6px; }
+  .hud__corner--tr { gap: 8px; }
+
+  .hud-sector { padding: 6px 10px 7px 9px; gap: 2px; }
+  .hud-sector__eyebrow { font-size: 8px; }
+  .hud-sector__name { font-size: 12px; }
+  .hud-sector__track { width: 92px; margin-top: 2px; }
+
+  .hud-stat { padding: 4px 8px 5px 8px; gap: 6px; }
+  .hud-stat__label { font-size: 8px; }
+  .hud-stat__value { font-size: 12px; }
+
+  .hud-score { padding: 5px 14px 6px; }
+  .hud-score__label { font-size: 9px; }
+  .hud-score__value { font-size: 24px; }
+  .hud-score__mult { min-width: 36px; padding: 1px 7px; font-size: 12px; }
+  .hud .hud-chain { width: min(112px, 22vw); gap: 2px; }
+  .hud-chain__bar { height: 5px; }
+  .hud-chain__label { font-size: 8px; }
+
+  .hud-pause { width: 36px; height: 36px; }
+  .hud-pause svg { width: 17px; height: 17px; }
+  .hud-mini { padding-left: 8px; gap: 2px; }
+  .hud-mini__value { font-size: 12px; }
+
+  .hud-gauge--boost { width: clamp(130px, 22vw, 176px); padding: 6px 9px; gap: 4px; }
+  .hud-gauge__label { font-size: 9px; }
+  .hud-gauge__num { font-size: 13px; }
+  .hud-gauge__bar { height: 8px; }
+  .hud-gauge__hint { display: none; }
+  .hud-shield { gap: 6px; }
+  .shield-pip { width: 20px; height: 6px; }
+
+  .hud-speed { padding: 4px 8px 5px 11px; gap: 3px; }
+  .hud-speed__value { font-size: 31px; }
+  .hud-speed__unit { font-size: 8px; }
+  .hud-speed__bar { width: clamp(96px, 18vw, 140px); height: 4px; }
+  .hud-speed__mode { font-size: 8px; }
+
+  .hud-hint { display: none; }
+
+  .popup { top: 24%; left: 50%; translate: -50% 0; }
+  .popup[data-lane] { margin-left: 0; }
+
+  .sector-banner { top: 16%; padding: 8px 16px; gap: 2px; }
+  .sector-banner__kicker { font-size: 9px; }
+  .sector-banner__name { font-size: 22px; }
+  .sector-banner__tagline { font-size: 11px; }
+
+  .countdown { gap: 6px; }
+  .countdown__number { font-size: 110px; }
+  .countdown__kicker { font-size: 10px; }
+  .countdown__sub { font-size: 11px; }
+
+  .screen--pause,
+  .screen--gameover { padding: 12px; }
+  .pause-card { padding: 16px; }
+
+  /* ── Touch controls: 52px, clear of the bottom HUD + safe area ── */
+  .touch-controls {
+    bottom: calc(94px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+    padding-left: calc(12px + env(safe-area-inset-left, 0px));
+    padding-right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+  .touch-controls__steer { gap: 8px; }
+  .touch-controls__actions { gap: 6px; }
+  .touch-btn { width: 52px; height: 52px; font-size: 16px; }
+  .touch-btn--sm { width: 44px; height: 44px; font-size: 9px; }
+  .touch-btn--boost { width: 68px; height: 52px; font-size: 11px; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   7 • REDUCED MOTION — stop the marquee, drop grain/scanline layers
+   ══════════════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+  .ticker__track {
+    animation: none !important;
+    transform: none;
+  }
+
+  .fx-layer--scanlines,
+  .fx-layer--noise {
+    display: none;
+  }
+}

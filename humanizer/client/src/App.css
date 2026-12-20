@@ -210,6 +210,18 @@ body {
   box-shadow:
     inset 1px 1px 0 rgba(255,255,255,0.1),
     2px 2px 0 #111;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.d-pad > div:hover {
+  background: linear-gradient(135deg, #3a3a3a 0%, #2a2a2a 100%);
+  border-color: var(--secondary);
+}
+
+.d-pad > div:active {
+  background: linear-gradient(135deg, #1a1a1a 0%, #111 100%);
+  box-shadow: inset 2px 2px 0 rgba(0,0,0,0.5);
 }
 
 .d-pad-up { top: 0; left: 33px; width: 34px; height: 34px; border-radius: 4px 4px 0 0; }
@@ -683,10 +695,11 @@ button:disabled {
 
 .heatmap-sentence {
   padding: 2px 6px;
-  cursor: help;
+  cursor: pointer;
   display: inline;
-  transition: transform 0.1s;
+  transition: transform 0.1s, box-shadow 0.1s;
   border: 1px solid transparent;
+  user-select: none;
 }
 
 .heatmap-sentence:hover {
@@ -735,6 +748,218 @@ button:disabled {
   transform: none;
   box-shadow: none;
   text-decoration: underline;
+}
+
+/* Shortcuts hint bar */
+.shortcuts-hint {
+  display: flex;
+  justify-content: center;
+  gap: 2rem;
+  margin-top: 1.5rem;
+}
+
+.shortcuts-hint span {
+  font-family: 'VT323', monospace;
+  font-size: 1rem;
+  color: var(--text-dim);
+  opacity: 0.6;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 0.3rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Textarea wrapper with footer */
+.textarea-wrapper {
+  position: relative;
+}
+
+.textarea-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.6rem 0;
+  border-top: 1px dashed #333;
+}
+
+.input-stats {
+  display: flex;
+  gap: 1.2rem;
+  align-items: center;
+}
+
+.stat {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: 'VT323', monospace;
+  font-size: 1.1rem;
+  color: var(--text-dim);
+}
+
+.stat-icon {
+  color: var(--secondary);
+  font-weight: bold;
+  min-width: 1rem;
+  text-align: center;
+}
+
+.stat-value {
+  color: var(--accent-cyan);
+  font-size: 1.2rem;
+}
+
+.stat-label {
+  opacity: 0.6;
+}
+
+.typing-indicator {
+  font-family: 'VT323', monospace;
+  font-size: 1rem;
+  color: var(--primary);
+  animation: pulse 0.6s steps(2) infinite;
+}
+
+.input-actions {
+  display: flex;
+  gap: 0.8rem;
+}
+
+.btn-icon {
+  font-family: 'Press Start 2P', cursive;
+  font-size: 0.55rem;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+  border: 2px solid var(--text-dim);
+  background: transparent;
+  color: var(--text-dim);
+  transition: none;
+}
+
+.btn-icon:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--secondary);
+  color: var(--secondary);
+}
+
+.btn-icon:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-clear {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.btn-clear:hover {
+  border-color: var(--error) !important;
+  color: var(--error) !important;
+}
+
+/* Comparison view */
+.comparison-view {
+  display: flex;
+  gap: 0;
+  margin-bottom: 1.5rem;
+}
+
+.comparison-panel {
+  flex: 1;
+  min-width: 0;
+}
+
+.comparison-label {
+  font-family: 'Press Start 2P', cursive;
+  font-size: 0.5rem;
+  color: var(--text-dim);
+  margin-bottom: 0.8rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 2px dashed #333;
+}
+
+.comparison-text {
+  padding: 1rem;
+  font-size: 1.4rem;
+  line-height: 1.5;
+  min-height: 120px;
+  max-height: 300px;
+  overflow-y: auto;
+  word-wrap: break-word;
+}
+
+.original-text {
+  background: rgba(255, 77, 77, 0.05);
+  border-left: 4px solid var(--error);
+  color: var(--text-dim);
+}
+
+.humanized-text {
+  background: rgba(77, 255, 77, 0.05);
+  border-left: 4px solid var(--success);
+  color: var(--text);
+}
+
+.comparison-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.8rem;
+  font-family: 'Press Start 2P', cursive;
+  font-size: 1rem;
+  color: var(--secondary);
+  text-shadow: 0 0 10px var(--secondary);
+}
+
+/* Result actions */
+.result-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Selected heatmap sentence */
+.heatmap-sentence.selected {
+  border: 2px solid #fff !important;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+  transform: scale(1.05);
+  z-index: 2;
+  position: relative;
+}
+
+/* Selected/Locked tooltip */
+.selected-tooltip {
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 15px rgba(188, 74, 156, 0.3);
+}
+
+.selected-tooltip .tooltip-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* D-pad cursor styles */
+.d-pad > div {
+  cursor: pointer;
+}
+
+.d-pad > div:active {
+  transform: scale(0.95);
+}
+
+.select-btn, .start-btn {
+  cursor: pointer;
+}
+
+.select-btn:active, .start-btn:active {
+  transform: scale(0.9);
+  filter: brightness(0.8);
+}
+
+/* Scroll indicator */
+@keyframes scrollHint {
+  0%, 100% { transform: translateY(0); opacity: 0.5; }
+  50% { transform: translateY(4px); opacity: 1; }
 }
 
 footer {

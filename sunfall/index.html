@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a130e" />
+    <meta
+      name="description"
+      content="SUNFALL — a stylized 3D temple-runner adventure. Leap fallen beams, dodge guardian idols and outrun the waking temple through four forgotten zones."
+    />
+    <meta property="og:title" content="SUNFALL // TEMPLE RUNNER" />
+    <meta property="og:description" content="The temple wakes. The sun is setting. Don't look back." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>SUNFALL // TEMPLE RUNNER</title>
+  </head>
+  <body>
+    <div id="app" class="app" data-phase="loading">
+      <!-- 3D viewport -->
+      <canvas id="game-canvas" class="game-canvas" aria-label="SUNFALL game viewport"></canvas>
+      <div class="fx-layer fx-layer--vignette" aria-hidden="true"></div>
+      <div class="fx-layer fx-layer--scanlines" aria-hidden="true"></div>
+      <div class="fx-layer fx-layer--noise" aria-hidden="true"></div>
+
+      <!-- ───────────── LOADING ───────────── -->
+      <section id="screen-loading" class="screen screen--loading" aria-label="Loading">
+        <div class="loading__grid" aria-hidden="true"></div>
+        <div class="loading__inner">
+          <div class="logo-mark logo-mark--xl" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none">
+              <path d="M8 46 24 14h12L20 46H8Z" fill="currentColor" />
+              <path d="M30 46 46 14h10L40 46H30Z" fill="currentColor" opacity=".55" />
+              <path d="M18 50h38l-4 6H14l4-6Z" fill="currentColor" opacity=".8" />
+            </svg>
+          </div>
+          <h1 class="loading__wordmark">SUN<span>FALL</span></h1>
+          <p class="loading__sub">TEMPLE RUNNER</p>
+          <div class="loading__bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="loading-bar">
+            <span id="loading-bar-fill" class="loading__fill"></span>
+          </div>
+          <div class="loading__meta">
+            <span id="loading-status">WAKING THE TEMPLE</span>
+            <span id="loading-percent">0%</span>
+          </div>
+        </div>
+        <p class="loading__tip">TIP // NEAR MISSES BUILD YOUR CHAIN FASTER THAN COINS DO.</p>
+      </section>
+
+      <!-- ───────────── COUNTDOWN ───────────── -->
+      <div id="countdown" class="countdown" aria-live="assertive">
+        <span id="countdown-kicker" class="countdown__kicker">THE TEMPLE WAKES</span>
+        <strong id="countdown-number" class="countdown__number">3</strong>
+        <span id="countdown-sub" class="countdown__sub">DON'T LOOK BACK</span>
+      </div>
+
+      <!-- ───────────── HUD ───────────── -->
+      <section id="hud" class="hud" aria-label="Heads-up display">
+        <div class="hud__corner hud__corner--tl">
+          <div class="hud-sector">
+            <span class="hud-sector__eyebrow">ZONE <b id="hud-sector-index">01</b></span>
+            <strong id="hud-sector-name" class="hud-sector__name">SUN GATE</strong>
+            <div class="hud-sector__track"><span id="hud-sector-progress"></span></div>
+          </div>
+          <div class="hud-stat">
+            <span class="hud-stat__label">DISTANCE</span>
+            <span id="hud-distance" class="hud-stat__value">0 m</span>
+          </div>
+        </div>
+
+        <div class="hud__center-top">
+          <div class="hud-score">
+            <span class="hud-score__label">SCORE</span>
+            <span id="hud-score" class="hud-score__value">0</span>
+            <span id="hud-multiplier" class="hud-score__mult">×1</span>
+          </div>
+          <div class="hud-chain" aria-label="Style chain">
+            <div class="hud-chain__bar"><span id="hud-chain-bar"></span></div>
+            <span id="hud-chain-label" class="hud-chain__label">CHAIN 0</span>
+          </div>
+        </div>
+
+        <div class="hud__corner hud__corner--tr">
+          <button id="btn-pause" class="hud-pause" type="button" aria-label="Pause game">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+          </button>
+          <div class="hud-mini">
+            <span class="hud-stat__label">COINS</span>
+            <span id="hud-shards" class="hud-mini__value">0</span>
+          </div>
+          <div class="hud-mini">
+            <span class="hud-stat__label">TIME</span>
+            <span id="hud-time" class="hud-mini__value">0:00.0</span>
+          </div>
+        </div>
+
+        <div class="hud__corner hud__corner--bl">
+          <div class="hud-gauge hud-gauge--boost">
+            <div class="hud-gauge__head">
+              <span class="hud-gauge__label">SPRINT</span>
+              <span id="hud-boost-label" class="hud-gauge__num">100</span>
+            </div>
+            <div class="hud-gauge__bar"><span id="hud-boost-fill"></span></div>
+            <span id="hud-boost-state" class="hud-gauge__hint">SHIFT / W TO SPRINT</span>
+          </div>
+          <div class="hud-shield">
+            <span class="hud-gauge__label">CHARM</span>
+            <div id="hud-shield" class="hud-shield__pips">
+              <span class="shield-pip is-full"></span>
+              <span class="shield-pip is-full"></span>
+              <span class="shield-pip is-full"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud__corner hud__corner--br">
+          <div class="hud-speed">
+            <div class="hud-speed__top">
+              <span id="hud-speed" class="hud-speed__value">000</span>
+              <span class="hud-speed__unit">MOMENTUM</span>
+            </div>
+            <div class="hud-speed__bar"><span id="hud-speed-fill"></span></div>
+            <span id="hud-speed-mode" class="hud-speed__mode">STEADY</span>
+          </div>
+        </div>
+
+        <div id="hud-hint" class="hud-hint">
+          <span><kbd>A</kbd><kbd>D</kbd> STEER</span>
+          <span><kbd>SPACE</kbd> JUMP</span>
+          <span><kbd>SHIFT</kbd> SPRINT</span>
+          <span><kbd>S</kbd> BRAKE</span>
+          <span><kbd>ESC</kbd> PAUSE</span>
+        </div>
+
+        <div id="popup-layer" class="popup-layer" aria-live="polite"></div>
+
+        <div id="sector-banner" class="sector-banner" aria-live="polite">
+          <span id="sector-banner-kicker" class="sector-banner__kicker">NOW ENTERING</span>
+          <strong id="sector-banner-name" class="sector-banner__name">SUN GATE</strong>
+          <span id="sector-banner-tagline" class="sector-banner__tagline"></span>
+        </div>
+
+        <div id="damage-flash" class="damage-flash" aria-hidden="true"></div>
+      </section>
+
+      <!-- Touch controls (only shown on coarse pointers while playing) -->
+      <div id="touch-controls" class="touch-controls" aria-hidden="true">
+        <div class="touch-controls__steer">
+          <button type="button" class="touch-btn" data-touch="left" aria-label="Steer left">◀</button>
+          <button type="button" class="touch-btn" data-touch="right" aria-label="Steer right">▶</button>
+        </div>
+        <div class="touch-controls__actions">
+          <button type="button" class="touch-btn touch-btn--sm" data-touch="brake">BRAKE</button>
+          <button type="button" class="touch-btn touch-btn--sm" data-touch="jump">JUMP</button>
+          <button type="button" class="touch-btn touch-btn--boost" data-touch="boost">SPRINT</button>
+        </div>
+      </div>
+
+      <!-- ───────────── MAIN MENU ───────────── -->
+      <section id="screen-menu" class="screen screen--menu" hidden>
+        <div class="menu__backdrop" aria-hidden="true"></div>
+        <header class="menu__top">
+          <div class="brand">
+            <span class="logo-mark" aria-hidden="true">
+              <svg viewBox="0 0 64 64" fill="none">
+                <path d="M8 46 24 14h12L20 46H8Z" fill="currentColor" />
+                <path d="M30 46 46 14h10L40 46H30Z" fill="currentColor" opacity=".55" />
+                <path d="M18 50h38l-4 6H14l4-6Z" fill="currentColor" opacity=".8" />
+              </svg>
+            </span>
+            <span class="brand__text">SUN<em>FALL</em></span>
+          </div>
+          <nav class="menu__nav" aria-label="Main menu">
+            <button type="button" class="btn btn--ghost" data-open="howto">HOW TO PLAY</button>
+            <button type="button" class="btn btn--ghost" data-open="settings">SETTINGS</button>
+            <button type="button" id="btn-mute-menu" class="btn btn--icon" aria-label="Toggle sound" aria-pressed="false">
+              <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z" /><path d="M16 8.5c1.3 1 2 2.1 2 3.5s-.7 2.5-2 3.5M18.5 5.5C20.4 7 21.5 9.3 21.5 12s-1.1 5-3 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+              <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z" /><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+            </button>
+          </nav>
+        </header>
+
+        <main class="menu__main">
+          <div class="menu__hero">
+            <p class="menu__eyebrow"><span class="pulse-dot" aria-hidden="true"></span> TEMPLE OF THE SUN // THE RUN BEGINS</p>
+            <h1 class="menu__title" aria-label="SUNFALL">
+              <span class="menu__title-neon">SUN</span><span class="menu__title-fall">FALL</span>
+            </h1>
+            <p class="menu__subtitle"><span>TEMPLE</span> RUNNER</p>
+            <p class="menu__tagline">The temple wakes. The sun is setting. <em>Don't look back.</em></p>
+
+            <div class="menu__actions">
+              <button type="button" id="btn-start" class="btn btn--primary btn--xl">
+                <span class="btn__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7L8 5Z" fill="currentColor" /></svg>
+                </span>
+                <span class="btn__text"><b>BEGIN THE RUN</b><small>PRESS ENTER</small></span>
+              </button>
+              <button type="button" class="btn btn--outline btn--lg" data-open="howto">VIEW CONTROLS</button>
+            </div>
+
+            <div class="menu__records" aria-label="Explorer records">
+              <div class="record">
+                <span class="record__label">BEST SCORE</span>
+                <strong id="menu-best-score" class="record__value">0</strong>
+              </div>
+              <div class="record">
+                <span class="record__label">FARTHEST RUN</span>
+                <strong id="menu-best-distance" class="record__value">0 m</strong>
+              </div>
+              <div class="record">
+                <span class="record__label">COINS COLLECTED</span>
+                <strong id="menu-total-shards" class="record__value">0</strong>
+              </div>
+              <div class="record">
+                <span class="record__label">RUNS LOGGED</span>
+                <strong id="menu-total-runs" class="record__value">0</strong>
+              </div>
+            </div>
+
+            <div class="menu__controls" aria-label="Controls">
+              <span><kbd>A</kbd><kbd>D</kbd> STEER</span>
+              <span><kbd>W</kbd> SPRINT</span>
+              <span><kbd>SPACE</kbd> JUMP</span>
+              <span><kbd>S</kbd> BRAKE</span>
+            </div>
+          </div>
+
+          <aside class="menu__hangar" aria-label="Wardrobe">
+            <div class="hangar__head">
+              <div>
+                <span class="eyebrow">WARDROBE // RUNNER SELECT</span>
+                <h2 class="hangar__title">CHOOSE YOUR RUNNER</h2>
+              </div>
+              <span id="hangar-progress" class="hangar__progress">1 / 4 UNLOCKED</span>
+            </div>
+            <div id="skin-list" class="skin-list" role="listbox" aria-label="Bike skins"></div>
+            <div class="skin-detail" aria-live="polite">
+              <div class="skin-detail__swatch" id="skin-detail-swatch" aria-hidden="true"></div>
+              <div class="skin-detail__copy">
+                <strong id="skin-detail-name">THE WAYFARER</strong>
+                <p id="skin-detail-tagline">Dust-worn khakis and a sun-red sash. Has outrun worse.</p>
+                <span id="skin-detail-unlock" class="skin-detail__unlock">EQUIPPED // READY</span>
+              </div>
+            </div>
+          </aside>
+        </main>
+
+        <footer class="menu__footer">
+          <div class="ticker" aria-hidden="true">
+            <div class="ticker__track">
+              <span>THE TEMPLE WAKES</span><i>◆</i>
+              <span>NEAR MISSES BUILD YOUR CHAIN</span><i>◆</i>
+              <span>LEAP THE FALLEN BEAMS</span><i>◆</i>
+              <span>FOUR ZONES // ONE WAY OUT</span><i>◆</i>
+              <span>SPRINT BURNS STAMINA // SUNFRUIT RESTORES IT</span><i>◆</i>
+              <span>THE TEMPLE WAKES</span><i>◆</i>
+              <span>NEAR MISSES BUILD YOUR CHAIN</span><i>◆</i>
+              <span>LEAP THE FALLEN BEAMS</span><i>◆</i>
+              <span>FOUR ZONES // ONE WAY OUT</span><i>◆</i>
+              <span>SPRINT BURNS STAMINA // SUNFRUIT RESTORES IT</span><i>◆</i>
+            </div>
+          </div>
+          <span class="menu__version">BUILD 1.0.0 // TEMPLE ENGINE</span>
+        </footer>
+      </section>
+
+      <!-- ───────────── HOW TO PLAY MODAL ───────────── -->
+      <div id="modal-howto" class="modal" role="dialog" aria-modal="true" aria-labelledby="howto-title" hidden>
+        <div class="modal__backdrop" data-close="howto"></div>
+        <div class="modal__panel modal__panel--wide">
+          <header class="modal__head">
+            <div>
+              <span class="eyebrow">FIELD MANUAL // 01</span>
+              <h2 id="howto-title" class="modal__title">HOW TO OUTRUN THE TEMPLE</h2>
+            </div>
+            <button type="button" class="btn btn--icon modal__close" data-close="howto" aria-label="Close how to play">✕</button>
+          </header>
+          <div class="modal__body howto">
+            <div class="howto__controls">
+              <h3 class="howto__heading">CONTROLS</h3>
+              <div class="howto__keygrid">
+                <div class="keyrow"><span class="keyrow__keys"><kbd>A</kbd><kbd>D</kbd> <small>or</small> <kbd>◀</kbd><kbd>▶</kbd></span><span class="keyrow__desc">Steer across the stone causeway</span></div>
+                <div class="keyrow"><span class="keyrow__keys"><kbd>SPACE</kbd></span><span class="keyrow__desc">Leap — clears low fallen beams</span></div>
+                <div class="keyrow"><span class="keyrow__keys"><kbd>W</kbd> <small>or</small> <kbd>SHIFT</kbd></span><span class="keyrow__desc">Sprint — burns stamina, gains speed &amp; score</span></div>
+                <div class="keyrow"><span class="keyrow__keys"><kbd>S</kbd> <small>or</small> <kbd>↓</kbd></span><span class="keyrow__desc">Brake — slow your pace, keep your line</span></div>
+                <div class="keyrow"><span class="keyrow__keys"><kbd>ESC</kbd> <small>or</small> <kbd>P</kbd></span><span class="keyrow__desc">Pause the run</span></div>
+              </div>
+              <p class="howto__note">Gamepads are supported: left stick steers, A jumps, RT sprints, LT brakes.</p>
+            </div>
+            <div class="howto__briefing">
+              <h3 class="howto__heading">FIELD BRIEFING</h3>
+              <ul class="howto__list">
+                <li><span class="hazard hazard--pylon"></span><div><b>Guardian Idols &amp; Ruined Walls</b><p>Solid stone. One touch costs a charm and breaks your chain. Thread the gap.</p></div></li>
+                <li><span class="hazard hazard--barricade"></span><div><b>Fallen Beams</b><p>Low carved beams painted in ochre and red. Leap them early and land clean for bonus flow.</p></div></li>
+                <li><span class="hazard hazard--shard"></span><div><b>Sun Coins</b><p>Each coin adds score and builds your chain. A higher chain means a bigger multiplier.</p></div></li>
+                <li><span class="hazard hazard--near"></span><div><b>Near Misses</b><p>Skim past a guardian without touching it for a huge chain boost and a rush of speed.</p></div></li>
+                <li><span class="hazard hazard--gate"></span><div><b>Temple Gates</b><p>Every great gate carries you into a new zone — deeper, faster and stranger than the last.</p></div></li>
+              </ul>
+              <p class="howto__note">Your chain fades if you play safe for too long. Three hits and the temple claims you.</p>
+            </div>
+          </div>
+          <footer class="modal__foot">
+            <span class="modal__hint"><kbd>ENTER</kbd> BEGIN FROM CAMP</span>
+            <button type="button" class="btn btn--primary btn--md" data-close="howto">ACKNOWLEDGED</button>
+          </footer>
+        </div>
+      </div>
+
+      <!-- ───────────── SETTINGS MODAL ───────────── -->
+      <div id="modal-settings" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+        <div class="modal__backdrop" data-close="settings"></div>
+        <div class="modal__panel">
+          <header class="modal__head">
+            <div>
+              <span class="eyebrow">TEMPLE // CONFIG</span>
+              <h2 id="settings-title" class="modal__title">SETTINGS</h2>
+            </div>
+            <button type="button" class="btn btn--icon modal__close" data-close="settings" aria-label="Close settings">✕</button>
+          </header>
+          <div class="modal__body settings">
+            <div class="setting-row">
+              <label for="setting-master" class="setting-row__label">MASTER VOLUME <output id="setting-master-out">80%</output></label>
+              <input id="setting-master" class="range" type="range" min="0" max="100" step="1" value="80" />
+            </div>
+            <div class="setting-row">
+              <label for="setting-music" class="setting-row__label">MUSIC <output id="setting-music-out">70%</output></label>
+              <input id="setting-music" class="range" type="range" min="0" max="100" step="1" value="70" />
+            </div>
+            <div class="setting-row">
+              <label for="setting-sfx" class="setting-row__label">EFFECTS <output id="setting-sfx-out">85%</output></label>
+              <input id="setting-sfx" class="range" type="range" min="0" max="100" step="1" value="85" />
+            </div>
+            <div class="setting-row">
+              <span class="setting-row__label">VISUAL QUALITY</span>
+              <div class="segmented" role="group" aria-label="Visual quality">
+                <button type="button" class="segmented__btn" data-quality="low">LOW</button>
+                <button type="button" class="segmented__btn" data-quality="medium">MEDIUM</button>
+                <button type="button" class="segmented__btn" data-quality="high">HIGH</button>
+              </div>
+              <p class="setting-row__help">High adds soft bloom, richer ruins and full particle density.</p>
+            </div>
+            <div class="setting-row setting-row--inline">
+              <div>
+                <span class="setting-row__label">REDUCED MOTION</span>
+                <p class="setting-row__help">Tames camera shake, speed lines and interface animation.</p>
+              </div>
+              <label class="switch">
+                <input id="setting-reduced" type="checkbox" />
+                <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+                <span class="sr-only">Reduced motion</span>
+              </label>
+            </div>
+            <div class="setting-row setting-row--danger">
+              <div>
+                <span class="setting-row__label">EXPLORER RECORD</span>
+                <p class="setting-row__help">Erase all local scores, coins and unlocked outfits. This cannot be undone.</p>
+              </div>
+              <button type="button" id="btn-reset-save" class="btn btn--danger btn--sm">ERASE RECORD</button>
+            </div>
+          </div>
+          <footer class="modal__foot">
+            <span class="modal__hint">CHANGES APPLY INSTANTLY</span>
+            <button type="button" class="btn btn--primary btn--md" data-close="settings">DONE</button>
+          </footer>
+        </div>
+      </div>
+
+      <!-- ───────────── PAUSE ───────────── -->
+      <section id="screen-pause" class="screen screen--pause" hidden aria-label="Paused">
+        <div class="pause-card">
+          <span class="eyebrow">THE TEMPLE WAITS</span>
+          <h2 class="pause-card__title">PAUSED</h2>
+          <p class="pause-card__sub">Catch your breath. The stone remembers.</p>
+
+          <div class="pause-stats">
+            <div class="pause-stat"><span>SCORE</span><strong id="pause-score">0</strong></div>
+            <div class="pause-stat"><span>DISTANCE</span><strong id="pause-distance">0 m</strong></div>
+            <div class="pause-stat"><span>ZONE</span><strong id="pause-sector">SUN GATE</strong></div>
+            <div class="pause-stat"><span>COINS</span><strong id="pause-shards">0</strong></div>
+          </div>
+          <div class="pause-best">PERSONAL BEST <strong id="pause-best">0</strong></div>
+
+          <div class="pause-actions">
+            <button type="button" id="btn-resume" class="btn btn--primary btn--lg">RESUME RUN <kbd>ESC</kbd></button>
+            <button type="button" id="btn-restart" class="btn btn--outline btn--md">RESTART RUN</button>
+            <button type="button" id="btn-quit" class="btn btn--ghost btn--md">LEAVE THE TEMPLE</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── GAME OVER ───────────── -->
+      <section id="screen-gameover" class="screen screen--gameover" hidden aria-label="Run results">
+        <div class="results">
+          <div class="results__main">
+            <header class="results__head">
+              <span class="eyebrow">THE TEMPLE CLAIMS ALL // RUN ENDED</span>
+              <h2 class="results__title">RUN ENDED</h2>
+            </header>
+
+            <div class="results__hero">
+              <div class="results__grade-wrap">
+                <span class="results__grade-label">RANK</span>
+                <strong id="result-grade" class="results__grade">A</strong>
+              </div>
+              <div class="results__score-wrap">
+                <span id="result-newbest" class="results__newbest" hidden>★ NEW PERSONAL BEST ★</span>
+                <span class="results__score-label">FINAL SCORE</span>
+                <strong id="result-score" class="results__score">0</strong>
+                <span id="result-title" class="results__rank-title">RELIC RUNNER</span>
+              </div>
+            </div>
+
+            <div class="results__grid">
+              <div class="result-tile"><span>DISTANCE</span><strong id="result-distance">0 m</strong></div>
+              <div class="result-tile"><span>ZONE REACHED</span><strong id="result-sector">1</strong></div>
+              <div class="result-tile"><span>COINS</span><strong id="result-shards">0</strong></div>
+              <div class="result-tile"><span>NEAR MISSES</span><strong id="result-nearmisses">0</strong></div>
+              <div class="result-tile"><span>BEST MULTIPLIER</span><strong id="result-maxmult">×1</strong></div>
+              <div class="result-tile"><span>TOP MOMENTUM</span><strong id="result-topspeed">0%</strong></div>
+              <div class="result-tile"><span>CLEAN LEAPS</span><strong id="result-hops">0</strong></div>
+              <div class="result-tile"><span>RUN TIME</span><strong id="result-time">0:00.0</strong></div>
+            </div>
+
+            <div id="result-unlocks" class="results__unlocks" hidden></div>
+
+            <div class="results__actions">
+              <button type="button" id="btn-retry" class="btn btn--primary btn--xl">
+                <span class="btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7L8 5Z" fill="currentColor" /></svg></span>
+                <span class="btn__text"><b>RUN IT BACK</b><small>PRESS ENTER</small></span>
+              </button>
+              <button type="button" id="btn-menu" class="btn btn--outline btn--lg">RETURN TO CAMP</button>
+            </div>
+          </div>
+
+          <aside class="results__board">
+            <div class="board__head">
+              <span class="eyebrow">EXPLORER LOG // LOCAL</span>
+              <h3 class="board__title">TOP RUNS</h3>
+            </div>
+            <ol id="result-leaderboard" class="board__list"></ol>
+            <div class="board__footer">
+              <span>LIFETIME COINS</span><strong id="result-total-shards">0</strong>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

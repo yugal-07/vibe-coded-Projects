@@ -1,0 +1,18 @@
+{
+  "name": "SUNFALL // Temple Runner",
+  "short_name": "SUNFALL",
+  "description": "A stylized 3D temple-runner adventure. Leap fallen beams, dodge guardian idols and outrun the waking temple through four forgotten zones.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#1a130e",
+  "theme_color": "#1a130e",
+  "orientation": "landscape",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
