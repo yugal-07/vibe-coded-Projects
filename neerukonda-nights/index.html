@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#1b0f2e" />
+    <meta
+      name="description"
+      content="NEERUKONDA NIGHTS — a Vice City-style open-world parody set at SRM University AP, Amaravati. Student-made fan game. All characters and brands are fictional."
+    />
+    <title>NEERUKONDA NIGHTS — Vice Kampus</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231b0f2e'/%3E%3Ccircle cx='32' cy='38' r='17' fill='%23ff8a3d'/%3E%3Crect x='6' y='42' width='52' height='4' fill='%23ff2e88'/%3E%3Crect x='10' y='48' width='44' height='3' fill='%23ffd166'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="NEERUKONDA NIGHTS 3D game view"></canvas>
+
+      <!-- ───────────── HUD ───────────── -->
+      <div id="hud" hidden>
+        <div class="hud-tl">
+          <div class="zone-chip"><span>ZONE</span><b id="zone-name">HOSTEL VALLEY</b></div>
+          <div class="mission-card" id="mission-hud" hidden>
+            <span class="kicker" id="mission-title">MISSION</span>
+            <b id="mission-label">Objective</b>
+            <div class="mission-meta"><span id="mission-step">STEP 1/2</span><span id="mission-time"></span></div>
+          </div>
+        </div>
+
+        <div class="hud-tr">
+          <div class="stars" id="stars" aria-label="Discipline stars">
+            <span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span>
+          </div>
+          <div class="clock" id="clock">08:00</div>
+        </div>
+
+        <div class="hud-bl">
+          <div class="meter">
+            <div class="meter-head"><span>ATTENDANCE</span><b id="attendance-num">100%</b></div>
+            <div class="meter-bar"><span id="attendance-fill"></span></div>
+          </div>
+          <div class="armor-row"><span>LEAVE LETTER</span><b id="armor-num">0</b></div>
+          <div class="item-row">
+            <span class="item-chip" id="item-name">CHAPPAL</span>
+            <span id="item-count">∞</span>
+            <span class="item-hint">Q / R switch · F use · E interact</span>
+          </div>
+        </div>
+
+        <div class="hud-br">
+          <div class="money" id="money">₹250</div>
+          <div class="vehicle-hud" id="vehicle-hud" hidden>
+            <span id="vehicle-name" class="kicker">SCOOTER</span>
+            <div class="speed-row"><b id="speed-num">0</b><span>km/h</span></div>
+            <div class="meter-bar small"><span id="vehicle-health-fill"></span></div>
+          </div>
+        </div>
+
+        <div class="hud-bc">
+          <canvas id="minimap" width="220" height="220"></canvas>
+          <div class="prompt" id="prompt" hidden></div>
+        </div>
+
+        <div id="radio-popup" class="radio-popup"></div>
+        <div id="banner" class="banner"><b id="banner-title"></b><span id="banner-sub"></span></div>
+        <div id="subtitle" class="subtitle"><b id="subtitle-speaker"></b><span id="subtitle-text"></span></div>
+        <div id="toasts" class="toasts" aria-live="polite"></div>
+        <div id="hurt-flash" class="hurt-flash"></div>
+        <div id="overlay" class="overlay"><b id="overlay-title"></b><span id="overlay-sub"></span></div>
+      </div>
+
+      <!-- ───────────── TITLE ───────────── -->
+      <section id="title-screen" class="screen title-screen">
+        <div class="title-top">
+          <span class="chip">STUDENT-MADE PARODY · VERTICAL SLICE</span>
+          <span class="chip">SUNSET OVER NEERUKONDA HILL</span>
+        </div>
+        <div class="title-main">
+          <p class="title-kicker">AN OPEN-WORLD CAMPUS STORY · SRM AP, AMARAVATI</p>
+          <h1 class="logo">Neerukonda <em>Nights</em></h1>
+          <p class="title-sub">VICE KAMPUS</p>
+          <p class="title-tag">One semester. One Warden. No attendance. <em>Welcome back, Bunny.</em></p>
+          <div class="title-actions">
+            <button id="btn-continue" class="btn primary" type="button" hidden>CONTINUE</button>
+            <button id="btn-new" class="btn primary" type="button">NEW GAME</button>
+          </div>
+          <div class="title-controls">
+            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move / drive</span>
+            <span><kbd>MOUSE</kbd> look</span>
+            <span><kbd>SHIFT</kbd> sprint</span>
+            <span><kbd>SPACE</kbd> jump / handbrake</span>
+            <span><kbd>E</kbd> interact / enter vehicle</span>
+            <span><kbd>F</kbd> / click attack</span>
+            <span><kbd>Q</kbd><kbd>R</kbd> switch item</span>
+            <span><kbd>T</kbd> radio</span>
+            <span><kbd>M</kbd> map</span>
+            <span><kbd>P</kbd> pause</span>
+          </div>
+        </div>
+        <p class="parody">
+          A student-made parody fan game. Not connected to or endorsed by SRM University. All characters, gangs and
+          brands are fictional. No real people, no guns, no gore. Click the game view to lock the mouse.
+        </p>
+      </section>
+
+      <!-- ───────────── PAUSE ───────────── -->
+      <section id="pause-screen" class="screen dim" hidden>
+        <div class="panel pause-panel">
+          <span class="kicker">THE SUN WAITS</span>
+          <h2 class="panel-title">PAUSED</h2>
+          <div class="pause-stats" id="pause-stats"></div>
+          <p class="panel-note">Sleep in your hostel room (Krishna Block) to save. Missions auto-save.</p>
+          <div class="panel-actions">
+            <button id="btn-resume" class="btn primary" type="button">RESUME <kbd>P</kbd></button>
+            <button id="btn-quit" class="btn ghost" type="button">QUIT TO TITLE</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── MAP ───────────── -->
+      <section id="map-screen" class="screen dim" hidden>
+        <div class="map-wrap">
+          <header class="map-head">
+            <div>
+              <span class="kicker">CAMPUS MAP</span>
+              <h2 class="panel-title">SRM AP · AMARAVATI</h2>
+            </div>
+            <div class="legend">
+              <span><i class="dot yellow"></i> Mission</span>
+              <span><i class="dot green"></i> Safehouse</span>
+              <span><i class="dot cyan"></i> Shops</span>
+              <span><i class="dot white"></i> Collectible</span>
+              <span><i class="dot red"></i> Security</span>
+            </div>
+          </header>
+          <canvas id="map-canvas" width="900" height="900"></canvas>
+          <p class="panel-note">Press <kbd>M</kbd> to close</p>
+        </div>
+      </section>
+
+      <!-- ───────────── MODAL (mission failed / act complete) ───────────── -->
+      <div id="modal" class="modal" hidden role="dialog" aria-modal="true">
+        <div class="panel modal-panel">
+          <span class="kicker" id="modal-kicker">MISSION</span>
+          <h2 class="panel-title" id="modal-title"></h2>
+          <p class="modal-body" id="modal-body"></p>
+          <div class="panel-actions" id="modal-actions"></div>
+        </div>
+      </div>
+
+      <div id="fatal" class="fatal" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

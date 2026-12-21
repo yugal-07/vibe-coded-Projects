@@ -1,4 +1,6 @@
 .DS_Store
+neon-breach/
+neerukonda-nights/
 node_modules/
 dist/
 .env
