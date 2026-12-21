@@ -31,7 +31,7 @@ const ROSE: RGB = [0.78, 0.34, 0.42];
 const BRICK_DARK: RGB = [0.46, 0.22, 0.17];
 
 // HDR muted pencil accents for small glowing details (signs, beacons, under-canopy strips).
-const GLOW_CREAM: RGB = [1.2, 1.08, 0.82];
+const GLOW_CREAM: RGB = [1.35, 1.12, 0.66];
 const GLOW_OCHRE: RGB = [1.35, 0.88, 0.36];
 const GLOW_TEAL: RGB = [0.3, 0.95, 0.9];
 const GLOW_ROSE: RGB = [1.2, 0.52, 0.56];
@@ -39,6 +39,8 @@ const GLOW_BLUE: RGB = [0.4, 0.68, 1.22];
 const GLOWS: RGB[] = [GLOW_CREAM, GLOW_OCHRE, GLOW_TEAL, GLOW_ROSE, GLOW_BLUE];
 // Bright sky-blue glazing (HDR, accent mesh) so big panes sketch as blue pencil marks.
 const GLOW_GLASS: RGB = [0.36, 0.86, 1.12];
+// Physically-scaled wall swatch tiles (textures have no windows; ~2.5 m per tile).
+const WALL_TILE = 2.5;
 
 const TRIMS: Record<BuildingStyle, RGB[]> = {
   tower: [STONE, TEAL, BLUE, CREAM],
@@ -62,30 +64,20 @@ const TINTS: Record<BuildingStyle, RGB> = {
   loft: [1.04, 0.9, 0.8],
 };
 
+// Wall swatches carry only material linework now, so keep walls dim (paper + ink lines)
+// and let the sparse bright window/trim geometry carry the colour-pencil contrast.
 const STYLE_MATERIAL: Record<
   BuildingStyle,
   { color: number; roughness: number; metalness: number; emissive: number }
 > = {
-  tower: { color: 0xc2c8d6, roughness: 0.42, metalness: 0.3, emissive: 1.9 },
-  office: { color: 0xc4c8d2, roughness: 0.46, metalness: 0.26, emissive: 1.9 },
-  apartment: { color: 0xcac4ba, roughness: 0.72, metalness: 0.08, emissive: 1.85 },
-  industrial: { color: 0xc8c2b8, roughness: 0.78, metalness: 0.1, emissive: 2.0 },
-  shop: { color: 0xcec4b8, roughness: 0.66, metalness: 0.1, emissive: 2.0 },
-  deco: { color: 0xcac6bc, roughness: 0.56, metalness: 0.2, emissive: 1.9 },
-  civic: { color: 0xcac6bc, roughness: 0.66, metalness: 0.1, emissive: 1.9 },
-  loft: { color: 0xc8bcae, roughness: 0.8, metalness: 0.08, emissive: 2.0 },
-};
-
-/** Window bounds as fractions of one floor height (bottom → top) + width fraction of a bay. */
-const WINDOW: Record<BuildingStyle, { bot: number; top: number; w: number }> = {
-  tower: { bot: 0.23, top: 0.94, w: 0.56 },
-  office: { bot: 0.45, top: 0.78, w: 0.84 },
-  apartment: { bot: 0.36, top: 0.77, w: 0.4 },
-  industrial: { bot: 0.64, top: 0.89, w: 0.32 },
-  shop: { bot: 0.14, top: 0.56, w: 0.74 },
-  deco: { bot: 0.31, top: 0.76, w: 0.28 },
-  civic: { bot: 0.28, top: 0.8, w: 0.38 },
-  loft: { bot: 0.16, top: 0.84, w: 0.62 },
+  tower: { color: 0xb2bac9, roughness: 0.42, metalness: 0.3, emissive: 1.35 },
+  office: { color: 0xb6bbc7, roughness: 0.46, metalness: 0.26, emissive: 1.35 },
+  apartment: { color: 0xbdb6aa, roughness: 0.72, metalness: 0.08, emissive: 1.25 },
+  industrial: { color: 0xbbb4a8, roughness: 0.78, metalness: 0.1, emissive: 1.3 },
+  shop: { color: 0xc1b6a8, roughness: 0.66, metalness: 0.1, emissive: 1.3 },
+  deco: { color: 0xbdb8ac, roughness: 0.56, metalness: 0.2, emissive: 1.3 },
+  civic: { color: 0xbdb8ac, roughness: 0.66, metalness: 0.1, emissive: 1.3 },
+  loft: { color: 0xbcae9f, roughness: 0.8, metalness: 0.08, emissive: 1.3 },
 };
 
 const PERP: Record<Side, [Side, Side]> = {
@@ -336,10 +328,10 @@ function triPrismGeo(ax: number, bx: number, tx: number, rise: number, depth: nu
 }
 
 /**
- * Facade walls only (no roof/floor caps). Each side repeats the 1 bay × 1 floor
- * facade tile: bays horizontally, floors vertically, with per-building tint.
- * Also dresses the tier with 3D string courses, corner quoins, downpipes and
- * window sills/lintels so every building reads in the sketch pass.
+ * Facade walls only (no roof/floor caps). Walls sample the seamless per-style
+ * wall-material swatch at a fixed ~2.5 m physical scale (u = faceWidth / 2.5,
+ * v = faceHeight / 2.5) with per-building tint. Dresses the tier with 3D string
+ * courses, corner quoins and downpipes; windows are added sparsely per style.
  */
 function addTier(
   ctx: BuildCtx,
@@ -349,14 +341,11 @@ function addTier(
     y0: number;
     h: number;
     floors: number;
-    baysW: number;
-    baysD: number;
     lx?: number;
     lz?: number;
     bands?: boolean;
     quoins?: boolean;
     pipes?: boolean;
-    sills?: boolean;
   },
 ): void {
   const lx = o.lx ?? 0;
@@ -367,8 +356,6 @@ function addTier(
   const hz = o.d / 2;
   const y0 = o.y0;
   const y1 = o.y0 + o.h;
-  const bw = Math.max(1, o.baysW);
-  const bd = Math.max(1, o.baysD);
   const fl = Math.max(1, o.floors);
   const pos: number[] = [];
   const nor: number[] = [];
@@ -376,6 +363,7 @@ function addTier(
   const col: number[] = [];
   const idx: number[] = [];
   const t = ctx.wallTint;
+  const vMax = o.h / WALL_TILE;
   const quad = (
     ax: number,
     ay: number,
@@ -400,14 +388,16 @@ function addTier(
       nor.push(nx, ny, nz);
       col.push(t[0], t[1], t[2]);
     }
-    uv.push(0, 0, uMax, 0, uMax, fl, 0, fl);
+    uv.push(0, 0, uMax, 0, uMax, vMax, 0, vMax);
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
   // ±X faces span depth (d) horizontally; ±Z faces span width (w).
-  quad(cx + hx, y0, cz + hz, cx + hx, y0, cz - hz, cx + hx, y1, cz - hz, cx + hx, y1, cz + hz, 1, 0, 0, bd);
-  quad(cx - hx, y0, cz - hz, cx - hx, y0, cz + hz, cx - hx, y1, cz + hz, cx - hx, y1, cz - hz, -1, 0, 0, bd);
-  quad(cx - hx, y0, cz + hz, cx + hx, y0, cz + hz, cx + hx, y1, cz + hz, cx - hx, y1, cz + hz, 0, 0, 1, bw);
-  quad(cx + hx, y0, cz - hz, cx - hx, y0, cz - hz, cx - hx, y1, cz - hz, cx + hx, y1, cz - hz, 0, 0, -1, bw);
+  const uD = o.d / WALL_TILE;
+  const uW = o.w / WALL_TILE;
+  quad(cx + hx, y0, cz + hz, cx + hx, y0, cz - hz, cx + hx, y1, cz - hz, cx + hx, y1, cz + hz, 1, 0, 0, uD);
+  quad(cx - hx, y0, cz - hz, cx - hx, y0, cz + hz, cx - hx, y1, cz + hz, cx - hx, y1, cz - hz, -1, 0, 0, uD);
+  quad(cx - hx, y0, cz + hz, cx + hx, y0, cz + hz, cx + hx, y1, cz + hz, cx - hx, y1, cz + hz, 0, 0, 1, uW);
+  quad(cx + hx, y0, cz - hz, cx - hx, y0, cz - hz, cx - hx, y1, cz - hz, cx + hx, y1, cz - hz, 0, 0, -1, uW);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
@@ -455,32 +445,6 @@ function addTier(
       addFBox(ctx, pf, 0.17, 0.06, 0.15, plx, y0 + 0.275 + (ph * k) / (nb + 1), 0.055, ctx.trim2);
     }
   }
-
-  // Window sills + lintels on the front, back and one perpendicular side.
-  if (o.sills !== false) {
-    const ws = WINDOW[ctx.b.style] ?? WINDOW.office;
-    const sides: Array<{ side: Side; ground: boolean }> = [
-      { side: ctx.front, ground: y0 > 0.01 },
-      { side: OPP[ctx.front], ground: true },
-      { side: PERP[ctx.front][ctx.variant & 1]!, ground: true },
-    ];
-    for (const { side, ground } of sides) {
-      const fr = frameOf(cx, cz, o.w, o.d, side);
-      const sideBays = side === 'pz' || side === 'nz' ? bw : bd;
-      const bayW = fr.span / sideBays;
-      const sw = Math.max(0.2, bayW * ws.w);
-      for (let f = ground ? 0 : 1; f < fl; f++) {
-        const fy = y0 + f * fh;
-        const sillY = fy + ws.bot * fh;
-        const topY = fy + ws.top * fh;
-        for (let bay = 0; bay < sideBays; bay++) {
-          const blx = -fr.span / 2 + (bay + 0.5) * bayW;
-          addFBox(ctx, fr, sw * 1.1, 0.07, 0.11, blx, sillY - 0.025, 0.045, STONE);
-          addFBox(ctx, fr, sw * 1.24, 0.08, 0.085, blx, topY + 0.055, 0.035, ctx.trim);
-        }
-      }
-    }
-  }
 }
 
 function addRoofSlab(ctx: BuildCtx, cx: number, cz: number, w: number, d: number, y: number, color: RGB): void {
@@ -492,13 +456,41 @@ function addPlinth(ctx: BuildCtx, h: number, out: number, color: RGB): void {
 }
 
 function addDoor(ctx: BuildCtx, frame: Frame, lx: number, w: number, h: number, color: RGB = GLASS, out = 0.1): void {
-  addFBox(ctx, frame, w, h, 0.08, lx, h / 2 + 0.02, out, color);
-  addFBox(ctx, frame, w + 0.26, 0.11, 0.14, lx, h + 0.08, out + 0.01, ctx.trim);
-  addFBox(ctx, frame, 0.1, h, 0.12, lx - w / 2 - 0.08, h / 2, out - 0.01, ctx.trim);
-  addFBox(ctx, frame, 0.1, h, 0.12, lx + w / 2 + 0.08, h / 2, out - 0.01, ctx.trim);
+  // ink reveal + door leaf, coloured jamb/lintel trim, bright glazed upper leaf,
+  // painted kick panel, ink mullions + handle so entrances read in the sketch pass.
+  addFBox(ctx, frame, w + 0.28, h + 0.2, 0.09, lx, h / 2 + 0.04, out - 0.04, INK);
+  addFBox(ctx, frame, w, h, 0.08, lx, h / 2 + 0.02, out, INK);
+  addFBox(ctx, frame, w + 0.36, 0.12, 0.16, lx, h + 0.1, out + 0.01, ctx.trim);
+  addFBox(ctx, frame, 0.11, h, 0.14, lx - w / 2 - 0.09, h / 2 + 0.01, out - 0.01, ctx.trim2);
+  addFBox(ctx, frame, 0.11, h, 0.14, lx + w / 2 + 0.09, h / 2 + 0.01, out - 0.01, ctx.trim2);
+  addFBox(ctx, frame, w - 0.18, h * 0.56, 0.06, lx, h * 0.65, out + 0.055, GLOW_GLASS, 0, ctx.accent);
+  addFBox(ctx, frame, w - 0.18, h * 0.3, 0.07, lx, h * 0.19, out + 0.05, color === GLASS ? ctx.trim2 : color);
+  addFBox(ctx, frame, w - 0.16, 0.07, 0.05, lx, h * 0.34, out + 0.09, INK);
+  addFBox(ctx, frame, 0.055, h * 0.56, 0.05, lx, h * 0.65, out + 0.09, INK);
+  addFBox(ctx, frame, 0.06, 0.22, 0.08, lx + w * 0.28, h * 0.46, out + 0.09, METAL);
 }
 
-/** Multi-pane window: dark frame box, HDR glazed panel, ink mullions, stone sill + lintel. */
+/** Bay centre x along a face frame. */
+function bayLx(frame: Frame, bays: number, bay: number): number {
+  return -frame.span / 2 + ((bay + 0.5) * frame.span) / bays;
+}
+
+/** Deterministic shuffled sample without replacement. */
+function pickSome<T>(rng: () => number, items: readonly T[], count: number): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = a[i]!;
+    a[i] = a[j]!;
+    a[j] = tmp;
+  }
+  return a.slice(0, Math.max(0, Math.min(count, a.length)));
+}
+
+/**
+ * Multi-pane window: coloured casing, dark ink frame, bright HDR glazed panel
+ * (accent mesh), ink mullions, stone sill + trim lintel. Protrudes < 0.2 m.
+ */
 function addPaneWindow(
   ctx: BuildCtx,
   frame: Frame,
@@ -508,19 +500,112 @@ function addPaneWindow(
   h: number,
   cols: number,
   rows: number,
-  frameColor: RGB,
+  casing: RGB,
   glassColor: RGB = GLOW_GLASS,
 ): void {
-  addFBox(ctx, frame, w + 0.2, h + 0.2, 0.12, lx, cy, 0.01, frameColor);
-  addFBox(ctx, frame, w, h, 0.06, lx, cy, 0.075, glassColor, 0, ctx.accent);
+  addFBox(ctx, frame, w + 0.34, h + 0.34, 0.08, lx, cy, -0.005, casing);
+  addFBox(ctx, frame, w + 0.2, h + 0.2, 0.11, lx, cy, 0.045, INK);
+  addFBox(ctx, frame, w, h, 0.06, lx, cy, 0.1, glassColor, 0, ctx.accent);
   for (let c = 1; c < cols; c++) {
-    addFBox(ctx, frame, 0.06, h, 0.05, lx - w / 2 + (c / cols) * w, cy, 0.12, INK);
+    addFBox(ctx, frame, 0.055, h, 0.05, lx - w / 2 + (c / cols) * w, cy, 0.135, INK);
   }
   for (let r = 1; r < rows; r++) {
-    addFBox(ctx, frame, w, 0.06, 0.05, lx, cy - h / 2 + (r / rows) * h, 0.12, INK);
+    addFBox(ctx, frame, w, 0.055, 0.05, lx, cy - h / 2 + (r / rows) * h, 0.135, INK);
   }
-  addFBox(ctx, frame, w + 0.36, 0.1, 0.16, lx, cy - h / 2 - 0.12, 0.055, STONE);
-  addFBox(ctx, frame, w + 0.32, 0.09, 0.13, lx, cy + h / 2 + 0.13, 0.045, ctx.trim);
+  addFBox(ctx, frame, w + 0.42, 0.1, 0.15, lx, cy - h / 2 - 0.16, 0.06, STONE);
+  addFBox(ctx, frame, w + 0.38, 0.11, 0.13, lx, cy + h / 2 + 0.17, 0.05, ctx.trim);
+}
+
+/** Horizontal ribbon window band: casing, ink frame, bright glass, ink mullions, sill + lintel. */
+function addRibbonWindow(
+  ctx: BuildCtx,
+  frame: Frame,
+  lx: number,
+  cy: number,
+  w: number,
+  h: number,
+  casing: RGB,
+  glassColor: RGB = GLOW_GLASS,
+): void {
+  const panes = Math.max(2, Math.round(w / 0.72));
+  addFBox(ctx, frame, w + 0.36, h + 0.28, 0.08, lx, cy, -0.005, casing);
+  addFBox(ctx, frame, w + 0.2, h + 0.16, 0.11, lx, cy, 0.045, INK);
+  addFBox(ctx, frame, w, h, 0.06, lx, cy, 0.1, glassColor, 0, ctx.accent);
+  for (let c = 1; c < panes; c++) {
+    addFBox(ctx, frame, 0.06, h, 0.05, lx - w / 2 + (c / panes) * w, cy, 0.135, INK);
+  }
+  addFBox(ctx, frame, w + 0.46, 0.1, 0.16, lx, cy - h / 2 - 0.16, 0.06, STONE);
+  addFBox(ctx, frame, w + 0.44, 0.12, 0.15, lx, cy + h / 2 + 0.16, 0.05, ctx.trim);
+}
+
+/** Tall vertical glazed strip column with ink frame, floor-line mullions, sill + cap. */
+function addWindowStrip(
+  ctx: BuildCtx,
+  frame: Frame,
+  lx: number,
+  w: number,
+  y0: number,
+  y1: number,
+  fh: number,
+  casing: RGB,
+  glassColor: RGB = GLOW_GLASS,
+): void {
+  const h = y1 - y0;
+  if (h < 0.7) return;
+  const cy = (y0 + y1) / 2;
+  addFBox(ctx, frame, w + 0.36, h + 0.16, 0.08, lx, cy, 0.0, casing);
+  addFBox(ctx, frame, w + 0.2, h + 0.1, 0.11, lx, cy, 0.045, INK);
+  addFBox(ctx, frame, w, h, 0.06, lx, cy, 0.1, glassColor, 0, ctx.accent);
+  const first = Math.ceil((y0 + 0.35) / fh);
+  const last = Math.floor((y1 - 0.35) / fh);
+  for (let k = first; k <= last; k++) {
+    addFBox(ctx, frame, w + 0.04, 0.07, 0.05, lx, k * fh, 0.135, INK);
+  }
+  if (h > 2.2) addFBox(ctx, frame, 0.05, h, 0.05, lx, cy, 0.135, INK);
+  addFBox(ctx, frame, w + 0.46, 0.1, 0.16, lx, y0 - 0.11, 0.06, STONE);
+  addFBox(ctx, frame, w + 0.42, 0.12, 0.15, lx, y1 + 0.13, 0.05, ctx.trim);
+}
+
+/** Tall arched window: casing + ink surround, bright rect + arch glazing, ink mullions, sill, keystone. */
+function addArchedWindow(
+  ctx: BuildCtx,
+  frame: Frame,
+  lx: number,
+  bottom: number,
+  w: number,
+  h: number,
+  casing: RGB,
+  glassColor: RGB = GLOW_GLASS,
+): void {
+  const r = w / 2;
+  const rectH = Math.max(0.6, h - r);
+  const springY = bottom + rectH;
+  const midRectY = bottom + rectH / 2;
+  // rect part: casing, ink frame, bright glazing
+  addFBox(ctx, frame, w + 0.4, rectH + 0.08, 0.08, lx, midRectY, 0.0, casing);
+  addFBox(ctx, frame, w + 0.2, rectH + 0.04, 0.11, lx, midRectY + 0.02, 0.045, INK);
+  addFBox(ctx, frame, w, rectH, 0.06, lx, midRectY, 0.1, glassColor, 0, ctx.accent);
+  // arch part: layered half-discs (casing behind, ink frame, glass in front)
+  addArchHood(ctx, frame, lx, springY, r + 0.2, casing, 0.07, 0.0);
+  addArchHood(ctx, frame, lx, springY, r + 0.1, INK, 0.11, 0.055);
+  const arch = new THREE.CylinderGeometry(r, r, 0.06, 12, 1, false, -Math.PI / 2, Math.PI);
+  arch.rotateX(-Math.PI / 2);
+  addFGeo(ctx, frame, arch, lx, springY, 0.1, glassColor, ctx.accent);
+  // ink mullions over rect + fanlight bars over arch
+  const cols = w > 1.0 ? 3 : 2;
+  for (let c = 1; c < cols; c++) {
+    addFBox(ctx, frame, 0.055, rectH, 0.05, lx - w / 2 + (c / cols) * w, midRectY, 0.135, INK);
+  }
+  addFBox(ctx, frame, w, 0.07, 0.05, lx, springY, 0.135, INK);
+  addFBox(ctx, frame, 0.055, r, 0.05, lx, springY + r / 2, 0.135, INK);
+  for (const sx of [-1, 1]) {
+    const bar = new THREE.BoxGeometry(0.05, r * 0.92, 0.05);
+    bar.rotateZ(sx * 0.62);
+    addFGeo(ctx, frame, bar, lx + sx * r * 0.34, springY + r * 0.32, 0.135, INK);
+  }
+  // stone sill + keystone
+  addFBox(ctx, frame, w + 0.46, 0.12, 0.16, lx, bottom - 0.1, 0.06, STONE);
+  addFBox(ctx, frame, 0.22, 0.28, 0.14, lx, springY + r + 0.1, 0.06, ctx.trim);
 }
 
 /** Small protruding louvered vent. */
@@ -561,10 +646,19 @@ function addPilaster(ctx: BuildCtx, frame: Frame, lx: number, y0: number, y1: nu
 }
 
 /** Half-round arch hood (window/arch surround) standing on a face. */
-function addArchHood(ctx: BuildCtx, frame: Frame, lx: number, y: number, r: number, color: RGB, depth = 0.14): void {
+function addArchHood(
+  ctx: BuildCtx,
+  frame: Frame,
+  lx: number,
+  y: number,
+  r: number,
+  color: RGB,
+  depth = 0.14,
+  lz = 0.04,
+): void {
   const g = new THREE.CylinderGeometry(r, r, depth, 10, 1, false, -Math.PI / 2, Math.PI);
   g.rotateX(-Math.PI / 2);
-  addFGeo(ctx, frame, g, lx, y, 0.04, color);
+  addFGeo(ctx, frame, g, lx, y, lz, color);
 }
 
 // ------------------------------------------------------------------ style builders
@@ -595,18 +689,12 @@ function buildTower(ctx: BuildCtx): void {
   let w = b.w;
   let d = b.d;
   let y = 0;
+  const tiers: Array<{ w: number; d: number; y0: number; y1: number; floors: number }> = [];
   for (let i = 0; i < splits.length; i++) {
     const f = splits[i]!;
     const hT = f * fh;
-    addTier(ctx, {
-      w,
-      d,
-      y0: y,
-      h: hT,
-      floors: f,
-      baysW: Math.max(1, Math.round(baysW * (w / b.w))),
-      baysD: Math.max(1, Math.round(baysD * (d / b.d))),
-    });
+    tiers.push({ w, d, y0: y, y1: y + hT, floors: f });
+    addTier(ctx, { w, d, y0: y, h: hT, floors: f });
     // Vertical mullion/fin strips on all four faces of each tier.
     for (const side of ['pz', 'nz', 'px', 'nx'] as const) {
       const fr = frameOf(b.x, b.z, w, d, side);
@@ -618,6 +706,33 @@ function buildTower(ctx: BuildCtx): void {
       w -= insetStep * 2;
       d -= insetStep * 2;
     }
+  }
+
+  // Sparse glazing: one narrow vertical window column on the front (clamped into
+  // each setback tier) + one on a side + a short slot on the upper shaft; the
+  // rest of the tower is blank wall, fins, string courses and crown details.
+  const frontBays = ctx.front === 'pz' || ctx.front === 'nz' ? baysW : baysD;
+  const colBay = variant % Math.max(1, frontBays);
+  const colLx0 = bayLx(frameOf(b.x, b.z, b.w, b.d, ctx.front), frontBays, colBay);
+  for (let i = 0; i < tiers.length; i++) {
+    const t = tiers[i]!;
+    const tf = frameOf(b.x, b.z, t.w, t.d, ctx.front);
+    const hw = (ctx.front === 'pz' || ctx.front === 'nz' ? t.w : t.d) / 2 - 0.62;
+    const y0 = i === 0 ? 3.1 : t.y0 + 0.32;
+    const y1 = t.y1 - 0.35;
+    if (y1 - y0 > 0.9) addWindowStrip(ctx, tf, clamp(colLx0, -hw, hw), 0.66, y0, y1, fh, i % 2 === 0 ? trim2 : trim);
+  }
+  {
+    const t = tiers[0]!;
+    const sf = frameOf(b.x, b.z, t.w, t.d, PERP[ctx.front][variant & 1]!);
+    addWindowStrip(ctx, sf, ((variant % 3) - 1) * 0.14 * sf.span, 0.62, 0.85, t.y1 - 0.35, fh, trim2);
+  }
+  if (ctx.landmark) {
+    const t = tiers[tiers.length - 1]!;
+    const sf = frameOf(b.x, b.z, t.w, t.d, PERP[ctx.front][(variant + 1) & 1]!);
+    const y0 = t.y0 + 0.38;
+    const y1 = t.y1 - 0.35;
+    if (y1 - y0 > 0.9) addWindowStrip(ctx, sf, ((variant % 2) - 0.5) * 0.2 * sf.span, 0.5, y0, y1, fh, trim);
   }
   const topTierH = splits[splits.length - 1]! * fh;
   const topTierY = b.h - topTierH;
@@ -705,21 +820,18 @@ function buildOffice(ctx: BuildCtx): void {
   let td = b.d;
   let topCX = b.x;
   let topCZ = b.z;
-  if (floors >= 6) {
-    let mainFloors = Math.round(floors * (0.76 + rng() * 0.08));
-    if (mainFloors >= floors) mainFloors = floors - 1;
-    if (mainFloors < 2) mainFloors = Math.max(1, floors - 1);
-    const topFloors = floors - mainFloors;
-    const y1 = mainFloors * fh;
-    addTier(ctx, { w: b.w, d: b.d, y0: 0, h: y1, floors: mainFloors, baysW, baysD });
-    // Ribbon window ledges wrapping the shaft + vertical piers on all four faces.
-    for (let f = 1; f < mainFloors; f++) {
-      addBox(ctx, b.w + 0.18, 0.09, b.d + 0.18, 0, f * fh + WINDOW.office.bot * fh - 0.04, 0, trim2);
-    }
-    for (const face of ['pz', 'nz', 'px', 'nx'] as const) {
-      addFaceFins(ctx, frameOf(b.x, b.z, b.w, b.d, face), 0.55, y1 - 0.15, 3, trim, 0.16, 0.11);
-    }
-    addBox(ctx, b.w + 0.16, 0.16, b.d + 0.16, 0, y1, 0, trim);
+  const mainFloors =
+    floors >= 6 ? Math.min(floors - 1, Math.max(2, Math.round(floors * (0.76 + rng() * 0.08)))) : floors;
+  const topFloors = floors - mainFloors;
+  const mainY1 = mainFloors * fh;
+  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: mainY1, floors: mainFloors });
+  // Vertical piers on the side/back faces; the front stays clean for the entrance + ribbons.
+  const perp = PERP[ctx.front];
+  for (const face of [perp[0], perp[1], OPP[ctx.front]] as const) {
+    addFaceFins(ctx, frameOf(b.x, b.z, b.w, b.d, face), 0.55, mainY1 - 0.15, 2, trim, 0.16, 0.11);
+  }
+  if (topFloors > 0) {
+    addBox(ctx, b.w + 0.16, 0.16, b.d + 0.16, 0, mainY1, 0, trim);
     const inset = clamp(Math.min(hx, hz) * 0.16, 0.45, 0.95);
     tw = b.w - inset * 2;
     td = b.d - inset * 2;
@@ -727,39 +839,62 @@ function buildOffice(ctx: BuildCtx): void {
     const shiftZ = (rng() < 0.5 ? -1 : 1) * inset * 0.2;
     topCX = b.x + shiftX;
     topCZ = b.z + shiftZ;
-    addTier(ctx, {
-      w: tw,
-      d: td,
-      lx: shiftX,
-      lz: shiftZ,
-      y0: y1,
-      h: b.h - y1,
-      floors: topFloors,
-      baysW: Math.max(1, Math.round(baysW * (tw / b.w))),
-      baysD: Math.max(1, Math.round(baysD * (td / b.d))),
-    });
-    for (let f = 0; f < topFloors; f++) {
-      const ly = y1 + f * fh + WINDOW.office.bot * fh - 0.04;
-      if (ly < b.h - 0.3) addBoxC(ctx, topCX, topCZ, tw + 0.18, 0.09, td + 0.18, 0, ly, 0, trim2);
-    }
-    for (const face of ['pz', 'nz', 'px', 'nx'] as const) {
-      addFaceFins(ctx, frameOf(topCX, topCZ, tw, td, face), y1 + 0.3, b.h - 0.3, 2, trim2, 0.13, 0.1);
+    addTier(ctx, { w: tw, d: td, lx: shiftX, lz: shiftZ, y0: mainY1, h: b.h - mainY1, floors: topFloors });
+    for (const face of [perp[0], perp[1], OPP[ctx.front]] as const) {
+      addFaceFins(ctx, frameOf(topCX, topCZ, tw, td, face), mainY1 + 0.3, b.h - 0.3, 2, trim2, 0.13, 0.1);
     }
     // Low parapet along the main terrace edge.
-    const py = y1 + 0.23;
+    const py = mainY1 + 0.23;
     addBox(ctx, b.w, 0.3, 0.1, 0, py, b.d / 2 - 0.15, trim2);
     addBox(ctx, b.w, 0.3, 0.1, 0, py, -b.d / 2 + 0.15, trim2);
     addBox(ctx, 0.1, 0.3, b.d - 0.3, b.w / 2 - 0.15, py, 0, trim2);
     addBox(ctx, 0.1, 0.3, b.d - 0.3, -b.w / 2 + 0.15, py, 0, trim2);
-  } else {
-    addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors, baysW, baysD });
-    for (let f = 1; f < floors; f++) {
-      const ly = f * fh + WINDOW.office.bot * fh - 0.04;
-      if (ly < b.h - 0.25) addBox(ctx, b.w + 0.18, 0.09, b.d + 0.18, 0, ly, 0, trim2);
+  }
+
+  // Sparse glazing: 1–2 horizontal ribbon bands on selected front upper floors
+  // (spanning 1–2 bays) + one short band on the set-back top tier. Most of the
+  // shaft stays blank wall with string courses, parapets and side piers.
+  const ribbonH = clamp(fh * 0.34, 0.92, 1.2);
+  const baysOf = (side: Side): number => (side === 'pz' || side === 'nz' ? baysW : baysD);
+  const addBand = (frame: Frame, side: Side, floor: number, yBase: number, maxBays: number, glass: RGB) => {
+    const nb = baysOf(side);
+    const n = Math.min(nb, 1 + Math.floor(rng() * maxBays));
+    const start = Math.floor(rng() * (nb - n + 1));
+    const bayW = frame.span / nb;
+    const lx = -frame.span / 2 + (start + n / 2) * bayW;
+    addRibbonWindow(ctx, frame, lx, yBase + floor * fh + fh * 0.56, n * bayW * 0.8, ribbonH, trim2, glass);
+  };
+  const frontBays = baysOf(ctx.front);
+  const upperFloors: number[] = [];
+  for (let f = 1; f < mainFloors; f++) upperFloors.push(f);
+  if (upperFloors.length) {
+    // one lower band + (when tall enough) one upper band, skipping floors between
+    const mid = Math.max(1, Math.floor(upperFloors.length / 2));
+    const lo = upperFloors.slice(0, mid);
+    const hi = upperFloors.slice(mid);
+    addBand(ff, ctx.front, lo[Math.floor(rng() * lo.length)]!, 0, 2, rng() < 0.3 ? GLOW_OCHRE : GLOW_GLASS);
+    if (hi.length) {
+      addBand(ff, ctx.front, hi[Math.floor(rng() * hi.length)]!, 0, 2, rng() < 0.3 ? GLOW_OCHRE : GLOW_GLASS);
     }
-    for (const face of ['pz', 'nz', 'px', 'nx'] as const) {
-      addFaceFins(ctx, frameOf(b.x, b.z, b.w, b.d, face), 0.55, b.h - 0.25, 3, trim, 0.16, 0.11);
-    }
+  }
+  if (topFloors > 0) {
+    const tf = frameOf(topCX, topCZ, tw, td, ctx.front);
+    const topBaysFront = Math.max(1, Math.round(frontBays * (tw / b.w)));
+    const n = Math.min(topBaysFront, 1 + Math.floor(rng() * 2));
+    const start = Math.floor(rng() * (topBaysFront - n + 1));
+    const bayW = tf.span / topBaysFront;
+    const lx = -tf.span / 2 + (start + n / 2) * bayW;
+    const floor = Math.floor(rng() * topFloors);
+    addRibbonWindow(
+      ctx,
+      tf,
+      lx,
+      mainY1 + floor * fh + fh * 0.56,
+      n * bayW * 0.8,
+      ribbonH,
+      trim2,
+      rng() < 0.35 ? GLOW_OCHRE : GLOW_GLASS,
+    );
   }
 
   addRoofSlab(ctx, topCX, topCZ, tw, td, b.h, roofC);
@@ -776,7 +911,7 @@ function buildOffice(ctx: BuildCtx): void {
   addBoxC(ctx, topCX, topCZ, tw + 0.14, 0.09, 0.24, 0, capY, -td / 2 + 0.08, trim);
   addBoxC(ctx, topCX, topCZ, 0.24, 0.09, td - 0.3, tw / 2 - 0.08, capY, 0, trim);
   addBoxC(ctx, topCX, topCZ, 0.24, 0.09, td - 0.3, -tw / 2 + 0.08, capY, 0, trim);
-  const ribCount = clamp(Math.round(tw / 0.48), 4, 12);
+  const ribCount = clamp(Math.round(tw / 0.9), 3, 7);
   for (const sz of [-1, 1]) {
     for (let i = 0; i < ribCount; i++) {
       const lx = -tw / 2 + 0.2 + (i / (ribCount - 1)) * (tw - 0.4);
@@ -829,34 +964,83 @@ function buildApartment(ctx: BuildCtx): void {
   const { b, rng, variant, fh, floors, baysW, baysD, trim, trim2, roofC } = ctx;
   const hx = b.w / 2;
   const hz = b.d / 2;
-  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors, baysW, baysD });
+  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors });
   addPlinth(ctx, 0.45, 0.08, STONE);
   addBox(ctx, b.w + 0.26, 0.2, b.d + 0.26, 0, b.h - 0.1, 0, trim);
   addBox(ctx, b.w + 0.12, 0.12, b.d + 0.12, 0, b.h - 0.3, 0, trim2);
 
-  // Shutters, sills + planter boxes on the street-facing windows.
-  const af = frameOf(b.x, b.z, b.w, b.d, ctx.front);
-  const aBays = ctx.front === 'pz' || ctx.front === 'nz' ? baysW : baysD;
-  const aBayW = af.span / aBays;
-  const aw = WINDOW.apartment;
-  for (let f = 1; f < floors; f++) {
-    const fy = f * fh;
-    const wy = fy + ((aw.bot + aw.top) / 2) * fh;
-    const shH = (aw.top - aw.bot) * fh * 0.9;
-    for (let bay = 0; bay < aBays; bay++) {
-      const blx = -af.span / 2 + (bay + 0.5) * aBayW;
+  // Sparse apartment windows: 1–2 chosen front bays, skipping some floors, with
+  // shutters + occasional planter under the real windows only.
+  const ff = frameOf(b.x, b.z, b.w, b.d, ctx.front);
+  const frontBays = ctx.front === 'pz' || ctx.front === 'nz' ? baysW : baysD;
+  const bayW = ff.span / frontBays;
+  const winW = clamp(bayW * 0.42, 0.72, 1.02);
+  const winH = clamp(fh * 0.42, 1.05, 1.4);
+  const winFrac = 0.56;
+  const nFrontBays = frontBays >= 2 && rng() < 0.45 ? 2 : 1;
+  const frontPick = pickSome(rng, Array.from({ length: frontBays }, (_, k) => k), nFrontBays);
+  const placed: Array<{ bay: number; floor: number; lx: number }> = [];
+  outer: for (let f = 1; f < floors; f++) {
+    for (const bay of frontPick) {
+      if (placed.length >= 4) break outer;
+      if (f > 1 && rng() < 0.38) continue;
+      const lx = bayLx(ff, frontBays, bay);
+      const cy = f * fh + fh * winFrac;
+      addPaneWindow(ctx, ff, lx, cy, winW, winH, 2, 2, trim2, rng() < 0.35 ? GLOW_OCHRE : GLOW_GLASS);
       for (const k of [-1, 1]) {
-        addFBox(ctx, af, 0.13, shH, 0.075, blx + k * (aBayW * aw.w * 0.5 + 0.1), wy, 0.035, trim2);
+        addFBox(ctx, ff, 0.13, winH * 1.02, 0.07, lx + k * (winW / 2 + 0.24), cy, 0.03, trim);
       }
-      if (f === 1 && bay % 2 === 0) {
-        const pbW = Math.min(aBayW * 0.6, 1.1);
-        const py = fy + aw.bot * fh - 0.2;
-        addFBox(ctx, af, pbW, 0.2, 0.22, blx, py, 0.11, RUST);
-        addFBox(ctx, af, pbW * 0.86, 0.14, 0.16, blx, py + 0.17, 0.11, OLIVE);
-        addFBox(ctx, af, pbW * 0.5, 0.1, 0.14, blx + pbW * 0.12, py + 0.27, 0.11, ROSE);
-      }
+      placed.push({ bay, floor: f, lx });
     }
   }
+  // Planter boxes under real floor-1 windows (1–2 max).
+  for (const p of placed.filter((q) => q.floor === 1).slice(0, 2)) {
+    if (rng() < 0.25) continue;
+    const py = fh + fh * winFrac - winH / 2 - 0.36;
+    const pbW = Math.min(winW + 0.25, 1.15);
+    addFBox(ctx, ff, pbW, 0.2, 0.22, p.lx, py, 0.11, RUST);
+    addFBox(ctx, ff, pbW * 0.86, 0.14, 0.16, p.lx, py + 0.17, 0.11, OLIVE);
+    addFBox(ctx, ff, pbW * 0.5, 0.1, 0.14, p.lx + pbW * 0.12, py + 0.27, 0.11, ROSE);
+  }
+
+  // One or two windows on a single side wall.
+  {
+    const side = PERP[ctx.front][rng() < 0.5 ? 0 : 1]!;
+    const sf = frameOf(b.x, b.z, b.w, b.d, side);
+    const sBays = side === 'pz' || side === 'nz' ? baysW : baysD;
+    const sBayW = sf.span / sBays;
+    const sBay = pickSome(rng, Array.from({ length: sBays }, (_, k) => k), 1)[0]!;
+    const sLx = bayLx(sf, sBays, sBay);
+    const sW = clamp(sBayW * 0.4, 0.7, 0.98);
+    const sH = clamp(fh * 0.4, 1.0, 1.35);
+    const sFloors = pickSome(
+      rng,
+      Array.from({ length: Math.max(0, floors - 1) }, (_, k) => k + 1),
+      floors >= 4 && rng() < 0.5 ? 2 : 1,
+    );
+    for (const f of sFloors) {
+      addPaneWindow(ctx, sf, sLx, f * fh + fh * winFrac, sW, sH, 2, 2, trim2, rng() < 0.3 ? GLOW_OCHRE : GLOW_GLASS);
+    }
+  }
+
+  // Front entrance: door on a ground-floor bay without a floor-1 window above,
+  // stone stoop, small flat canopy, brackets and an under-canopy light strip.
+  const doorW = 1.0;
+  const doorH = clamp(fh - 0.7, 1.95, 2.3);
+  const freeBays = Array.from({ length: frontBays }, (_, k) => k).filter(
+    (bay) => !placed.some((p) => p.floor === 1 && p.bay === bay),
+  );
+  const doorBay = freeBays.length ? freeBays[Math.floor(rng() * freeBays.length)]! : 0;
+  const doorLx = bayLx(ff, frontBays, doorBay);
+  addDoor(ctx, ff, doorLx, doorW, doorH);
+  addFBox(ctx, ff, doorW + 0.5, 0.16, 0.34, doorLx, 0.08, 0.17, STONE);
+  const canopyW = doorW + 0.7;
+  const canopyY = doorH + 0.36;
+  addFBox(ctx, ff, canopyW, 0.1, 0.32, doorLx, canopyY, 0.16, trim);
+  for (const sx of [-1, 1]) {
+    addFBox(ctx, ff, 0.06, 0.06, 0.28, doorLx + sx * (canopyW / 2 - 0.12), canopyY - 0.07, 0.14, trim2);
+  }
+  addFGlowBox(ctx, ff, canopyW * 0.6, 0.05, 0.06, doorLx, canopyY - 0.075, 0.2, ctx.glow);
 
   const gabled = variant % 2 === 0;
   const longX = b.w >= b.d;
@@ -887,8 +1071,7 @@ function buildApartment(ctx: BuildCtx): void {
     // Attic window on a gable end.
     const gSide: Side = longX ? (rng() < 0.5 ? 'px' : 'nx') : rng() < 0.5 ? 'pz' : 'nz';
     const gf = frameOf(b.x, b.z, b.w, b.d, gSide);
-    addFBox(ctx, gf, 0.5, 0.5, 0.1, 0, b.h + rise * 0.36, 0.03, GLASS);
-    addFBox(ctx, gf, 0.64, 0.07, 0.14, 0, b.h + rise * 0.36 - 0.3, 0.04, trim);
+    addPaneWindow(ctx, gf, 0, b.h + rise * 0.4, 0.46, 0.48, 2, 1, trim2, GLOW_GLASS);
   } else {
     addRoofSlab(ctx, b.x, b.z, b.w, b.d, b.h, roofC);
     addBox(ctx, b.w - 0.1, 0.32, 0.16, 0, b.h + 0.18, b.d / 2 - 0.1, trim);
@@ -952,40 +1135,28 @@ function buildApartment(ctx: BuildCtx): void {
     addBox(ctx, 0.45, 0.95, 0.06, sxb, y0 + 0.48, szb + bd2 / 2 + 0.02, GLASS);
   }
 
-  // Stacked balconies on selected bays (front + occasionally a side).
-  const balFloors: number[] = [];
-  for (let f = 1; f < floors; f++) {
-    if (f > 6 && f % 2 === 1) continue;
-    balFloors.push(f);
-  }
-  if (balFloors.length) {
-    const addBalconyBay = (side: Side, bay: number, bayTotal: number) => {
-      const fr = frameOf(b.x, b.z, b.w, b.d, side);
-      const bayW = fr.span / bayTotal;
-      const lx = -fr.span / 2 + (bay + 0.5) * bayW;
-      const bw = Math.min(bayW * 0.7, 1.5);
-      for (const f of balFloors) {
+  // Balconies only on floors that actually have a front window.
+  if (placed.length) {
+    const addBalcony = (bay: number, bayFloors: number[]) => {
+      const lx = bayLx(ff, frontBays, bay);
+      const bw = Math.min(bayW * 0.72, 1.5);
+      for (const f of bayFloors) {
         const yb = f * fh + 0.03;
-        addFBox(ctx, fr, bw, 0.1, 0.42, lx, yb, 0.19, trim);
-        addFBox(ctx, fr, bw, 0.055, 0.055, lx, yb + 0.74, 0.36, INK);
+        addFBox(ctx, ff, bw, 0.1, 0.42, lx, yb, 0.19, trim);
+        addFBox(ctx, ff, bw, 0.055, 0.055, lx, yb + 0.74, 0.36, INK);
         for (const k of [-1, 1]) {
-          addFBox(ctx, fr, 0.045, 0.7, 0.045, lx + k * (bw / 2 - 0.05), yb + 0.38, 0.36, INK);
+          addFBox(ctx, ff, 0.045, 0.7, 0.045, lx + k * (bw / 2 - 0.05), yb + 0.38, 0.36, INK);
         }
         const bars = Math.max(2, Math.round(bw / 0.32));
-        for (let b = 1; b < bars; b++) {
-          addFBox(ctx, fr, 0.03, 0.64, 0.03, lx - bw / 2 + (b / bars) * bw, yb + 0.37, 0.36, INK);
+        for (let bb = 1; bb < bars; bb++) {
+          addFBox(ctx, ff, 0.03, 0.64, 0.03, lx - bw / 2 + (bb / bars) * bw, yb + 0.37, 0.36, INK);
         }
       }
     };
-    const fBays = ctx.front === 'pz' || ctx.front === 'nz' ? baysW : baysD;
-    const chosen = new Set<number>();
-    const nPick = fBays >= 3 ? 2 : 1;
-    while (chosen.size < Math.min(nPick, fBays)) chosen.add(Math.floor(rng() * fBays));
-    for (const bay of chosen) addBalconyBay(ctx.front, bay, fBays);
-    // Stacked balconies on a side face too, so the non-front walls carry detail.
-    const side = PERP[ctx.front][rng() < 0.5 ? 0 : 1]!;
-    const sBays = side === 'pz' || side === 'nz' ? baysW : baysD;
-    addBalconyBay(side, Math.floor(rng() * sBays), sBays);
+    for (const bay of frontPick) {
+      const fl = placed.filter((p) => p.bay === bay).map((p) => p.floor);
+      if (fl.length && rng() < 0.82) addBalcony(bay, fl);
+    }
   }
 }
 
@@ -993,7 +1164,7 @@ function buildIndustrial(ctx: BuildCtx): void {
   const { b, rng, variant, fh, floors, baysW, baysD, trim, trim2, roofC } = ctx;
   const ff = frameOf(b.x, b.z, b.w, b.d, ctx.front);
   const span = ff.span;
-  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors, baysW, baysD, sills: false });
+  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors });
   addPlinth(ctx, 0.5, 0.08, STONE);
   addBox(ctx, b.w + 0.2, 0.18, b.d + 0.2, 0, b.h - 0.09, 0, trim2);
 
@@ -1082,57 +1253,79 @@ function buildIndustrial(ctx: BuildCtx): void {
     addBox(ctx, 0.56, 0.1, 0.56, sx, chBase + chH + 0.05, sz, trim2);
   }
 
-  // Big multi-pane factory windows: upper front + back + both perpendicular sides.
-  const fwCols = clamp(Math.round(baysW / 2), 2, 3);
-  const fwW = Math.min(1.9, (span * 0.6) / fwCols);
-  const fwH = Math.min(fh * 0.54, 1.7);
-  for (let f = 1; f < floors; f++) {
-    for (let k = 0; k < fwCols; k++) {
-      const lx = -span * 0.3 + ((k + 0.5) / fwCols) * span * 0.6;
-      addPaneWindow(ctx, ff, lx, f * fh + fh * 0.52, fwW - 0.24, fwH, 3, 2, trim2, GLOW_GLASS);
-    }
-  }
-  for (const side of [OPP[ctx.front], PERP[ctx.front][variant & 1]!, PERP[ctx.front][(variant + 1) & 1]!] as const) {
-    const wf = frameOf(b.x, b.z, b.w, b.d, side);
+  // Sparse high factory windows: mostly blank brick walls, with one big multi-pane
+  // window on the front, one on a side and sometimes one on the back (2–3 total).
+  const bigWinH = clamp(fh * 0.56, 1.35, 1.7);
+  const bigWinW = clamp(fh * 0.5, 1.2, 1.55);
+  const frontLx = clamp(span * 0.2, bigWinW / 2 + 0.55, span / 2 - bigWinW / 2 - 0.7);
+  const frontCy = clamp(fh * 1.46, bigWinH / 2 + 2.7, b.h - bigWinH / 2 - 0.55);
+  addPaneWindow(ctx, ff, frontLx, frontCy, bigWinW, bigWinH, 3, 2, trim2, variant % 3 === 0 ? GLOW_OCHRE : GLOW_GLASS);
+
+  const side = PERP[ctx.front][variant & 1]!;
+  const svcSide = PERP[ctx.front][(variant + 1) & 1]!;
+  const sideWinCy = clamp(fh * 1.42, bigWinH / 2 + 1.9, b.h - bigWinH / 2 - 0.55);
+  {
+    const sf = frameOf(b.x, b.z, b.w, b.d, side);
     const sBays = side === 'pz' || side === 'nz' ? baysW : baysD;
-    const cols = clamp(Math.round(sBays / 2), 2, 3);
-    const cw = Math.min(1.7, (wf.span * 0.6) / cols);
-    const wh = Math.min(fh * 0.5, 1.5);
-    for (let f = 0; f < floors; f++) {
-      const wy = f * fh + fh * (f === 0 ? 0.46 : 0.56);
-      for (let k = 0; k < cols; k++) {
-        const lx = -wf.span * 0.3 + ((k + 0.5) / cols) * wf.span * 0.6;
-        addPaneWindow(ctx, wf, lx, wy, cw - 0.24, wh, 3, 2, trim2, GLOW_GLASS);
-      }
-    }
+    const sBay = sBays >= 3 ? 1 : variant % sBays;
+    const sLx = clamp(
+      bayLx(sf, sBays, sBay),
+      -sf.span / 2 + bigWinW / 2 + 0.65,
+      sf.span / 2 - bigWinW / 2 - 0.65,
+    );
+    addPaneWindow(ctx, sf, sLx, sideWinCy, Math.min(bigWinW, (sf.span / sBays) * 0.8), bigWinH, 3, 2, trim2, GLOW_GLASS);
+  }
+  if (variant % 2 === 0) {
+    const back = OPP[ctx.front];
+    const bf = frameOf(b.x, b.z, b.w, b.d, back);
+    const bBays = back === 'pz' || back === 'nz' ? baysW : baysD;
+    const bBay = bBays >= 3 ? 1 : (variant >> 1) % bBays;
+    const bLx = clamp(
+      bayLx(bf, bBays, bBay),
+      -bf.span / 2 + bigWinW / 2 + 0.65,
+      bf.span / 2 - bigWinW / 2 - 0.65,
+    );
+    addPaneWindow(ctx, bf, bLx, sideWinCy, Math.min(bigWinW, (bf.span / bBays) * 0.8), bigWinH, 3, 2, trim2, GLOW_GLASS);
   }
 
-  // Loading bay: roll-up door, slats, wide awning, hazard strip + lit sign.
-  const doorW = clamp(span * 0.42, 1.4, 2.4);
+  // Loading bay: roll-up door (left of centre), slats, awning, hazard strip.
+  const doorW = clamp(span * 0.3, 1.4, 2.0);
   const doorH = clamp(fh * 0.82, 1.9, 2.45);
-  addDoor(ctx, ff, 0, doorW, doorH);
+  const doorLx = -clamp(span * 0.18, 1.0, 1.55);
+  addDoor(ctx, ff, doorLx, doorW, doorH);
   for (let k = 0; k < 3; k++) {
     const sy = doorH * (0.28 + k * 0.24);
-    if (sy < doorH - 0.12) addFBox(ctx, ff, doorW * 0.9, 0.05, 0.06, 0, sy, 0.15, METAL);
+    if (sy < doorH - 0.12) addFBox(ctx, ff, doorW * 0.9, 0.05, 0.06, doorLx, sy, 0.21, METAL);
   }
   const awY = Math.min(doorH + 0.5, b.h - 0.25);
-  const awW = Math.min(doorW + 1.1, span * 0.84);
-  addFBox(ctx, ff, awW, 0.15, 0.42, 0, awY, 0.19, trim);
+  const awW = Math.min(doorW + 1.0, span * 0.62);
+  addFBox(ctx, ff, awW, 0.15, 0.42, doorLx, awY, 0.19, trim);
   for (const sx of [-1, 1]) {
-    addFBox(ctx, ff, 0.07, awY - 0.08, 0.07, sx * (awW / 2 - 0.12), (awY - 0.08) / 2, 0.33, trim2);
+    addFBox(ctx, ff, 0.07, awY - 0.08, 0.07, doorLx + sx * (awW / 2 - 0.12), (awY - 0.08) / 2, 0.33, trim2);
   }
   // Hazard-stripe panel above the awning.
   const hzY = Math.min(awY + 0.32, b.h - 0.5);
   const hzN = 6;
   const hzW = Math.min(awW * 0.72, 1.8);
   for (let k = 0; k < hzN; k++) {
-    addFBox(ctx, ff, hzW / hzN, 0.18, 0.12, -hzW / 2 + ((k + 0.5) * hzW) / hzN, hzY, 0.08, k % 2 === 0 ? OCHRE : INK);
+    addFBox(
+      ctx,
+      ff,
+      hzW / hzN,
+      0.18,
+      0.12,
+      doorLx - hzW / 2 + ((k + 0.5) * hzW) / hzN,
+      hzY,
+      0.08,
+      k % 2 === 0 ? OCHRE : INK,
+    );
   }
-  addFBox(ctx, ff, hzW + 0.14, 0.07, 0.17, 0, hzY + 0.125, 0.07, trim2);
-  addFBox(ctx, ff, hzW + 0.14, 0.07, 0.17, 0, hzY - 0.125, 0.07, trim2);
+  addFBox(ctx, ff, hzW + 0.14, 0.07, 0.17, doorLx, hzY + 0.125, 0.07, trim2);
+  addFBox(ctx, ff, hzW + 0.14, 0.07, 0.17, doorLx, hzY - 0.125, 0.07, trim2);
 
-  // Exterior duct / pipe runs: vertical front stack + horizontal runs on three sides.
-  const pipeLx = clamp(span * 0.35, doorW / 2 + 0.55, span / 2 - 0.3);
+  // Exterior duct / pipe runs: vertical front stack near the left corner +
+  // horizontal runs on the other three sides with drop pipes clear of openings.
+  const pipeLx = -span / 2 + 0.34;
   const pipeTop = b.h + 0.35;
   addFBox(ctx, ff, 0.26, pipeTop - 0.45, 0.26, pipeLx, (pipeTop + 0.45) / 2, 0.1, METAL);
   for (let k = 0; k < 4; k++) {
@@ -1140,25 +1333,37 @@ function buildIndustrial(ctx: BuildCtx): void {
     addFBox(ctx, ff, 0.36, 0.1, 0.34, pipeLx, yy, 0.12, trim2);
   }
   const hy = fh * 0.96;
-  for (const side of [OPP[ctx.front], PERP[ctx.front][0], PERP[ctx.front][1]] as const) {
-    const sf = frameOf(b.x, b.z, b.w, b.d, side);
+  for (const s of [OPP[ctx.front], PERP[ctx.front][0], PERP[ctx.front][1]] as const) {
+    const sf = frameOf(b.x, b.z, b.w, b.d, s);
     addFBox(ctx, sf, sf.span * 0.82, 0.16, 0.16, 0, hy, 0.1, METAL);
     const vh = b.h - hy - 0.25;
-    if (vh > 0.5) addFBox(ctx, sf, 0.22, vh, 0.22, sf.span * 0.3, hy + vh / 2, 0.1, trim2);
+    const dropLx = s === svcSide ? sf.span / 2 - 0.42 : -sf.span / 2 + 0.42;
+    if (vh > 0.5) addFBox(ctx, sf, 0.22, vh, 0.22, dropLx, hy + vh / 2, 0.1, trim2);
   }
 
-  // Wall louvers: a high pair on the front near the ends + pairs on the side/back walls.
-  const ly = Math.min(b.h * 0.72, b.h - 0.8);
-  for (const side of [ctx.front, OPP[ctx.front], PERP[ctx.front][0], PERP[ctx.front][1]] as const) {
-    const lf = frameOf(b.x, b.z, b.w, b.d, side);
-    const off = side === ctx.front ? 0.42 : 0.95;
-    for (const k of [-1, 1]) {
-      addLouver(ctx, lf, k * (lf.span / 2 - off), ly, 0.62, 0.42);
-    }
+  // Side personnel door on one perpendicular wall, with step, canopy and lamp.
+  {
+    const df = frameOf(b.x, b.z, b.w, b.d, svcSide);
+    const sDoorW = 0.95;
+    const sDoorH = clamp(fh * 0.68, 1.9, 2.25);
+    const sDoorLx = -df.span / 2 + 0.72;
+    addDoor(ctx, df, sDoorLx, sDoorW, sDoorH, GLASS, 0.08);
+    addFBox(ctx, df, sDoorW + 0.42, 0.14, 0.3, sDoorLx, 0.07, 0.15, STONE);
+    addFBox(ctx, df, sDoorW + 0.5, 0.1, 0.3, sDoorLx, sDoorH + 0.3, 0.15, trim2);
+    addFGlowBox(ctx, df, 0.32, 0.08, 0.06, sDoorLx, sDoorH + 0.23, 0.27, ctx.glow);
   }
-  // Bright sign board high on the front wall between the louvers.
-  addFBox(ctx, ff, Math.min(span * 0.36, 1.8), 0.42, 0.1, 0, ly, 0.08, trim2);
-  addFGlowBox(ctx, ff, Math.min(span * 0.3, 1.5), 0.26, 0.05, 0, ly + 0.02, 0.135, ctx.glow);
+
+  // Wall louvers (front pair + one each on back/factory-window side) + lit sign.
+  const ly = Math.min(b.h * 0.72, b.h - 0.8);
+  for (const k of [-1, 1]) addLouver(ctx, ff, k * span * 0.36, ly, 0.56, 0.4);
+  for (const s of [OPP[ctx.front], side] as const) {
+    const lf = frameOf(b.x, b.z, b.w, b.d, s);
+    addLouver(ctx, lf, lf.span / 2 - 0.5, Math.min(b.h * 0.62, b.h - 1.0), 0.56, 0.4);
+  }
+  // Bright sign board high above the loading bay.
+  const signW = Math.min(span * 0.32, 1.6);
+  addFBox(ctx, ff, signW, 0.42, 0.1, doorLx, ly, 0.08, trim2);
+  addFGlowBox(ctx, ff, signW - 0.2, 0.26, 0.05, doorLx, ly + 0.02, 0.135, ctx.glow);
 }
 
 function buildShop(ctx: BuildCtx): void {
@@ -1168,20 +1373,11 @@ function buildShop(ctx: BuildCtx): void {
   const bw = b.w + grow * 2;
   const bd = b.d + grow * 2;
   // Wider storefront base (ground floor).
-  addTier(ctx, {
-    w: bw,
-    d: bd,
-    y0: 0,
-    h: baseH,
-    floors: 1,
-    baysW: Math.max(1, Math.round(baysW * (bw / b.w))),
-    baysD: Math.max(1, Math.round(baysD * (bd / b.d))),
-    sills: false,
-  });
+  addTier(ctx, { w: bw, d: bd, y0: 0, h: baseH, floors: 1 });
   let topW = bw;
   let topD = bd;
   if (floors >= 2) {
-    addTier(ctx, { w: b.w, d: b.d, y0: baseH, h: b.h - baseH, floors: floors - 1, baysW, baysD });
+    addTier(ctx, { w: b.w, d: b.d, y0: baseH, h: b.h - baseH, floors: floors - 1 });
     addBox(ctx, b.w + 0.36, 0.16, b.d + 0.36, 0, baseH + 0.02, 0, trim);
     addRoofSlab(ctx, b.x, b.z, b.w, b.d, b.h, roofC);
     topW = b.w;
@@ -1197,12 +1393,21 @@ function buildShop(ctx: BuildCtx): void {
   addBox(ctx, 0.14, 0.3, topD - 0.28, topW / 2 - 0.07, b.h + 0.17, 0, trim2);
   addBox(ctx, 0.14, 0.3, topD - 0.28, -topW / 2 + 0.07, b.h + 0.17, 0, trim2);
 
-  // Storefront door + striped sloped awning + under-awning glow strip.
+  // Storefront door + one large display window + striped sloped awning + glow strip.
   const sf = frameOf(b.x, b.z, bw, bd, ctx.front);
   const span = sf.span;
   const doorH = clamp(baseH - 0.55, 1.9, 2.3);
-  const doorLx = -clamp(span * 0.16, 0.4, 1.1);
-  addDoor(ctx, sf, doorLx, 1.1, doorH, GLASS, 0.06);
+  const doorW = 1.05;
+  const doorLx = -clamp(span * 0.2, 0.55, 1.25);
+  addDoor(ctx, sf, doorLx, doorW, doorH, GLASS, 0.06);
+
+  const dispH = clamp(baseH * 0.52, 1.6, 1.95);
+  const dispY = clamp(baseH * 0.42, 1.25, 1.5);
+  const dispLeft = doorLx + doorW / 2 + 0.55;
+  const dispRight = span / 2 - 0.45;
+  const dispW = clamp(dispRight - dispLeft, 1.4, 3.2);
+  const dispLx = (dispLeft + dispRight) / 2;
+  addPaneWindow(ctx, sf, dispLx, dispY, dispW, dispH, 4, 1, trim2, variant % 3 === 0 ? GLOW_OCHRE : GLOW_GLASS);
 
   const awW = Math.min(span * 0.82, 5.2);
   const awY = clamp(baseH - 0.5, 2.1, 2.9);
@@ -1215,39 +1420,52 @@ function buildShop(ctx: BuildCtx): void {
   }
   addFGlowBox(ctx, sf, awW * 0.86, 0.06, 0.07, awLx, awY - 0.17, 0.1, ctx.glow);
 
-  // Flat wall sign board above the storefront (over the upper-floor windows).
-  {
-    const uf = frameOf(b.x, b.z, topW, topD, ctx.front);
-    const signW = Math.min(uf.span * 0.5, 2.4);
-    const signH = 0.38;
-    const signY = floors >= 2 ? baseH + Math.min(fh * 0.68, b.h - 0.5) : baseH + 0.15;
-    addFBox(ctx, uf, signW, signH, 0.11, 0, signY, 0.06, trim2);
-    addFGlowBox(ctx, uf, signW - 0.24, signH - 0.2, 0.05, 0, signY, 0.12, ctx.glow);
-    addFBox(ctx, uf, signW + 0.12, 0.07, 0.17, 0, signY + signH / 2 + 0.04, 0.06, trim);
+  // Flat wall sign board above the storefront (clear of the upper windows).
+  const uf = frameOf(b.x, b.z, topW, topD, ctx.front);
+  const signW = Math.min(uf.span * 0.5, 2.4);
+  const signH = 0.38;
+  const signY = floors >= 2 ? baseH + Math.min(fh * 0.86, b.h - baseH - 0.45) : baseH + 0.15;
+  addFBox(ctx, uf, signW, signH, 0.11, 0, signY, 0.06, trim2);
+  addFGlowBox(ctx, uf, signW - 0.24, signH - 0.2, 0.05, 0, signY, 0.12, ctx.glow);
+  addFBox(ctx, uf, signW + 0.12, 0.07, 0.17, 0, signY + signH / 2 + 0.04, 0.06, trim);
+
+  // 1–2 upper-floor windows max on the front; blank painted upper/side walls.
+  if (floors >= 2) {
+    const uBays = ctx.front === 'pz' || ctx.front === 'nz' ? baysW : baysD;
+    const upFloors = floors - 1;
+    const nUp = uBays >= 2 && rng() < 0.45 ? 2 : 1;
+    const baysPick = pickSome(rng, Array.from({ length: uBays }, (_, k) => k), nUp);
+    const bayW = uf.span / uBays;
+    const upW = clamp(bayW * 0.38, 0.72, 0.95);
+    const upH = clamp(fh * 0.38, 1.0, 1.25);
+    baysPick.forEach((bay, idx) => {
+      const k = upFloors >= 2 && idx === 1 && rng() < 0.5 ? 1 : 0;
+      const cy = baseH + k * fh + fh * 0.48;
+      addPaneWindow(
+        ctx,
+        uf,
+        bayLx(uf, uBays, bay),
+        cy,
+        upW,
+        upH,
+        2,
+        2,
+        trim2,
+        idx === 0 && rng() < 0.3 ? GLOW_OCHRE : GLOW_GLASS,
+      );
+    });
   }
 
-  // Storefront awnings + display window boxes on the other three sides.
-  for (const side of [PERP[ctx.front][0], PERP[ctx.front][1], OPP[ctx.front]] as const) {
+  // One small side display window near the front corner of the base.
+  if (rng() < 0.75) {
+    const side = PERP[ctx.front][rng() < 0.5 ? 0 : 1]!;
     const wf = frameOf(b.x, b.z, bw, bd, side);
-    const sSpan = wf.span;
-    const sAwW = Math.min(sSpan * 0.78, 4.2);
-    const sPanels = clamp(Math.round(sAwW / 0.64), 3, 7);
-    const sSeg = sAwW / sPanels;
-    for (let i = 0; i < sPanels; i++) {
-      const lx = -sAwW / 2 + sSeg * (i + 0.5);
-      addFBox(ctx, wf, sSeg - 0.03, 0.055, 0.34, lx, awY, 0.1, i % 2 === 0 ? trim : CREAM, 0.36);
-    }
-    addFGlowBox(ctx, wf, sAwW * 0.84, 0.06, 0.07, 0, awY - 0.17, 0.09, ctx.glow);
-    const dWinW = Math.min(1.35, sSpan * 0.3);
-    const dWinH = Math.min(1.3, baseH * 0.46);
-    const dWinY = Math.max(1.35, baseH * 0.42);
-    for (const k of [-1, 1]) {
-      addPaneWindow(ctx, wf, k * sSpan * 0.23, dWinY, dWinW, dWinH, 2, 1, trim2, GLOW_GLASS);
-    }
-    // Small awning valance posts.
-    for (const k of [-1, 1]) {
-      addFBox(ctx, wf, 0.06, awY - 0.05, 0.06, k * (sAwW / 2 - 0.1), (awY - 0.05) / 2, 0.3, METAL);
-    }
+    const sBays = side === 'pz' || side === 'nz' ? baysW : baysD;
+    const sBayW = wf.span / sBays;
+    const sLx = -wf.span / 2 + Math.min(wf.span * 0.3, sBayW * 0.5 + 0.35);
+    const dWinW = clamp(wf.span * 0.26, 1.0, 1.5);
+    const dWinH = clamp(baseH * 0.46, 1.25, 1.55);
+    addPaneWindow(ctx, wf, sLx, clamp(baseH * 0.42, 1.2, 1.38), dWinW, dWinH, 2, 1, trim2, GLOW_GLASS);
   }
 
   // Roof sign board / billboard frame / parapet feature.
@@ -1286,7 +1504,7 @@ function buildShop(ctx: BuildCtx): void {
 }
 
 function buildDeco(ctx: BuildCtx): void {
-  const { b, rng, variant, fh, floors, baysW, baysD, trim, trim2, roofC, landmark } = ctx;
+  const { b, rng, variant, fh, floors, trim, trim2, roofC, landmark } = ctx;
   const m = Math.min(b.w, b.d) / 2;
   const ff = frameOf(b.x, b.z, b.w, b.d, ctx.front);
 
@@ -1313,15 +1531,7 @@ function buildDeco(ctx: BuildCtx): void {
     const f = splits[i]!;
     const hT = f * fh;
     tiers.push({ w, d, y0: y, y1: y + hT, floors: f });
-    addTier(ctx, {
-      w,
-      d,
-      y0: y,
-      h: hT,
-      floors: f,
-      baysW: Math.max(1, Math.round(baysW * (w / b.w))),
-      baysD: Math.max(1, Math.round(baysD * (d / b.d))),
-    });
+    addTier(ctx, { w, d, y0: y, h: hT, floors: f });
     // Stepped ziggurat cornice under each tier's cap band.
     if (hT > 1.2) addBox(ctx, w + 0.36, 0.1, d + 0.36, 0, y + hT - 0.14, 0, trim2);
     y += hT;
@@ -1333,6 +1543,38 @@ function buildDeco(ctx: BuildCtx): void {
   }
   addRoofSlab(ctx, b.x, b.z, w, d, b.h, roofC);
 
+  // Sparse glazing: one narrow vertical window column up the centre of the front
+  // (starting above the entrance arch + chevrons) and, on alternating variants,
+  // one column on a perpendicular side of the base tier; blank fluted stone elsewhere.
+  const doorH = clamp(fh - 0.55, 2.2, 3.0);
+  const doorW = 1.25;
+  const archR = doorW / 2 + 0.18;
+  const stripStart = doorH + archR + 1.55;
+  for (let i = 0; i < tiers.length; i++) {
+    const t = tiers[i]!;
+    const tf = frameOf(b.x, b.z, t.w, t.d, ctx.front);
+    const y0 = i === 0 ? Math.max(stripStart, fh * 1.15) : t.y0 + 0.35;
+    const y1 = t.y1 - 0.35;
+    if (y1 - y0 > 0.8) {
+      addWindowStrip(
+        ctx,
+        tf,
+        0,
+        0.72,
+        y0,
+        y1,
+        fh,
+        i % 2 === 0 ? trim2 : trim,
+        i === 2 && variant % 3 === 0 ? GLOW_OCHRE : GLOW_GLASS,
+      );
+    }
+  }
+  if (variant % 2 === 0) {
+    const t = tiers[0]!;
+    const sf = frameOf(b.x, b.z, t.w, t.d, PERP[ctx.front][0]);
+    addWindowStrip(ctx, sf, 0, 0.68, 0.85, t.y1 - 0.4, fh, trim2);
+  }
+
   // Plinth + corner piers + vertical flutes/fins on all four faces of each tier.
   addPlinth(ctx, 0.5, 0.1, STONE);
   for (let i = 0; i < tiers.length; i++) {
@@ -1340,17 +1582,18 @@ function buildDeco(ctx: BuildCtx): void {
     const th = t.y1 - t.y0;
     const ribH = th - 0.4;
     if (ribH > 0.5) {
+      // even fin counts keep the centre line free for the window column
+      const cols = variant % 2 === 0 ? 2 : 4;
       const tf = frameOf(b.x, b.z, t.w, t.d, ctx.front);
-      const cols = clamp((t.floors >= 3 ? baysW : 2) + (variant % 2), 2, 4);
       for (let k = 0; k < cols; k++) {
-        const lx = cols === 1 ? 0 : -tf.span * 0.36 + (k / (cols - 1)) * tf.span * 0.72;
+        const lx = -tf.span * 0.36 + (k / (cols - 1)) * tf.span * 0.72;
         addFBox(ctx, tf, 0.15, ribH, 0.14, lx, t.y0 + 0.2 + ribH / 2, 0.04, i % 2 === 0 ? trim : trim2);
       }
       for (const side of [OPP[ctx.front], PERP[ctx.front][0], PERP[ctx.front][1]] as const) {
         const sf = frameOf(b.x, b.z, t.w, t.d, side);
-        const scols = clamp(2 + (variant % 2), 2, 3);
+        const scols = cols;
         for (let k = 0; k < scols; k++) {
-          const lx = scols === 1 ? 0 : -sf.span * 0.34 + (k / (scols - 1)) * sf.span * 0.68;
+          const lx = -sf.span * 0.34 + (k / (scols - 1)) * sf.span * 0.68;
           addFBox(ctx, sf, 0.14, ribH, 0.13, lx, t.y0 + 0.2 + ribH / 2, 0.04, (i + k) % 2 === 0 ? trim : trim2);
         }
       }
@@ -1418,28 +1661,44 @@ function buildDeco(ctx: BuildCtx): void {
     }
   }
 
-  // Tall entrance arch.
-  const doorH = clamp(fh - 0.55, 2.2, 3.0);
-  const doorW = 1.25;
-  const archR = doorW / 2 + 0.18;
+  // Tall entrance arch: ink reveal, bright glazed leaf + fanlight, painted kick
+  // panel, trim jambs/keystone + stepped chevrons over the arch.
   const out = 0.1;
-  addFBox(ctx, ff, doorW, doorH, 0.09, 0, doorH / 2 + 0.02, out, GLASS);
+  addFBox(ctx, ff, doorW, doorH, 0.08, 0, doorH / 2 + 0.02, out, INK);
+  addFBox(ctx, ff, doorW - 0.26, doorH * 0.62, 0.06, 0, doorH * 0.64, out + 0.055, GLOW_GLASS, 0, ctx.accent);
+  addFBox(ctx, ff, doorW - 0.26, doorH * 0.3, 0.07, 0, doorH * 0.19, out + 0.05, trim2);
+  addFBox(ctx, ff, doorW - 0.24, 0.07, 0.05, 0, doorH * 0.34, out + 0.09, INK);
+  addFBox(ctx, ff, 0.055, doorH * 0.62, 0.05, 0, doorH * 0.64, out + 0.09, INK);
+  addFBox(ctx, ff, 0.06, 0.22, 0.08, doorW * 0.28, doorH * 0.46, out + 0.09, METAL);
   for (const sx of [-1, 1]) {
     addFBox(ctx, ff, 0.2, doorH + 0.15, 0.24, sx * (doorW / 2 + 0.1), (doorH + 0.15) / 2, out, trim);
   }
-  const arch = new THREE.CylinderGeometry(archR, archR, 0.3, 12, 1, false, -Math.PI / 2, Math.PI);
+  const arch = new THREE.CylinderGeometry(archR, archR, 0.2, 12, 1, false, -Math.PI / 2, Math.PI);
   arch.rotateX(-Math.PI / 2);
   addFGeo(ctx, ff, arch, 0, doorH + 0.05, out + 0.02, trim2);
-  addFBox(ctx, ff, 0.16, 0.3, 0.2, 0, doorH + archR * 0.5, out + 0.06, trim);
+  const fan = new THREE.CylinderGeometry(archR - 0.16, archR - 0.16, 0.05, 12, 1, false, -Math.PI / 2, Math.PI);
+  fan.rotateX(-Math.PI / 2);
+  addFGeo(ctx, ff, fan, 0, doorH + 0.08, out + 0.15, GLOW_GLASS, ctx.accent);
+  addFBox(ctx, ff, 0.16, 0.3, 0.16, 0, doorH + archR * 0.5, out + 0.16, trim);
+  const archTop = doorH + archR + 0.05;
+  for (let k = 0; k < 2; k++) {
+    const cyc = archTop + 0.42 + k * 0.34;
+    const cw2 = doorW + 1.0 - k * 0.32;
+    for (const sx of [-1, 1]) {
+      const bar = new THREE.BoxGeometry(cw2 * 0.56, 0.11, 0.1);
+      bar.rotateZ(sx * 0.5);
+      addFGeo(ctx, ff, bar, sx * cw2 * 0.25, cyc, 0.05, k === 0 ? trim2 : trim);
+    }
+  }
 }
 
 function buildCivic(ctx: BuildCtx): void {
-  const { b, variant, fh, floors, baysW, baysD, trim, trim2, roofC } = ctx;
+  const { b, variant, fh, floors, trim, trim2, roofC } = ctx;
   const hx = b.w / 2;
   const hz = b.d / 2;
   const ff = frameOf(b.x, b.z, b.w, b.d, ctx.front);
   const span = ff.span;
-  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors, baysW, baysD });
+  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors });
 
   // Plinth + front steps (stay within 0.4m of footprint).
   const plinthH = 0.36;
@@ -1448,15 +1707,12 @@ function buildCivic(ctx: BuildCtx): void {
   addFBox(ctx, ff, span * 0.62, 0.24, 0.28, 0, 0.12, 0.16, trim2);
   addFBox(ctx, ff, span * 0.72, 0.12, 0.28, 0, 0.06, 0.26, trim2);
 
-  // Columns along the front.
+  // Four entrance columns framing the portico.
   const friezeY = b.h - 0.22;
   const colTop = b.h - 0.42;
   const colH = Math.max(1.2, colTop - plinthH);
   const colR = clamp(span * 0.022, 0.12, 0.17);
-  const colXs =
-    span >= 7.8
-      ? [-0.42, -0.28, -0.12, 0.12, 0.28, 0.42].map((k) => k * span)
-      : [-0.42, -0.14, 0.14, 0.42].map((k) => k * span);
+  const colXs = [-0.21, -0.14, 0.14, 0.21].map((k) => k * span);
   for (const lx of colXs) {
     const g = new THREE.CylinderGeometry(colR * 0.86, colR, colH, 10);
     addFGeo(ctx, ff, g, lx, plinthH + colH / 2, 0.16, trim);
@@ -1464,32 +1720,31 @@ function buildCivic(ctx: BuildCtx): void {
     addFBox(ctx, ff, colR * 2.7, 0.14, colR * 2.7, lx, plinthH + colH - 0.02, 0.16, trim2);
   }
 
-  // Pilasters on the back + side faces, and arched window surrounds on two of them.
-  const cw = WINDOW.civic;
+  // Tall arched windows on the front facade only (2 flanking the portico + a
+  // narrower one above the entrance on wider lots); side/back walls stay blank stone.
+  const winW = clamp(span * 0.15, 0.9, 1.2);
+  const winH = clamp(fh * 1.25, 3.5, 4.4);
+  const winBottom = plinthH + 0.42;
+  const winLx = Math.max(span / 2 - 0.3 - (winW / 2 + 0.2), winW / 2 + 0.45);
+  const glassWarm = variant % 3 === 0 ? GLOW_OCHRE : GLOW_GLASS;
+  addArchedWindow(ctx, ff, -winLx, winBottom, winW, winH, trim2, glassWarm);
+  addArchedWindow(ctx, ff, winLx, winBottom, winW, winH, trim2, glassWarm);
+  const doorH = clamp(Math.min(fh, b.h * 0.6) - 0.5, 2.0, 2.6);
+  if (span >= 7.6 || variant % 2 === 0) {
+    const cW = clamp(span * 0.13, 0.85, 1.05);
+    const cH = clamp(fh * 0.8, 2.3, 3.0);
+    const cBottom = doorH + 0.85;
+    if (cBottom + cH + 0.45 < friezeY) {
+      addArchedWindow(ctx, ff, 0, cBottom, cW, cH, trim2, glassWarm === GLOW_OCHRE ? GLOW_GLASS : glassWarm);
+    }
+  }
+
+  // Sparse pilasters on the back + side faces, otherwise blank stone.
   const perpSides = PERP[ctx.front];
   for (const side of [OPP[ctx.front], perpSides[0], perpSides[1]] as const) {
     const sf = frameOf(b.x, b.z, b.w, b.d, side);
-    const sBays = side === 'pz' || side === 'nz' ? baysW : baysD;
-    const bayW = sf.span / sBays;
-    for (let k = 0; k <= sBays; k++) {
-      const lx = -sf.span / 2 + k * bayW;
-      addPilaster(ctx, sf, lx, plinthH, friezeY - 0.14, 0.26, trim, 0.14);
-    }
-    for (let f = 0; f < floors; f++) {
-      const fy = f * fh;
-      const bottom = fy + cw.bot * fh;
-      const top = fy + cw.top * fh;
-      const r = (bayW * cw.w) / 2 + 0.14;
-      const midY = (bottom + top) / 2;
-      for (let bay = 0; bay < sBays; bay++) {
-        const lx = -sf.span / 2 + (bay + 0.5) * bayW;
-        for (const k of [-1, 1]) {
-          addFBox(ctx, sf, 0.12, top - bottom, 0.11, lx + k * (r + 0.02), midY, 0.055, trim);
-        }
-        addArchHood(ctx, sf, lx, top - 0.03, r, trim2, 0.13);
-        addFBox(ctx, sf, 0.14, 0.24, 0.16, lx, top + r * 0.82, 0.065, trim);
-      }
-    }
+    const off = clamp(sf.span * 0.22, 1.2, 2.0);
+    for (const k of [-1, 1]) addPilaster(ctx, sf, k * off, plinthH, friezeY - 0.14, 0.26, trim, 0.14);
   }
 
   // Frieze + cornice.
@@ -1533,7 +1788,6 @@ function buildCivic(ctx: BuildCtx): void {
   }
 
   // Main door + lit transom.
-  const doorH = clamp(Math.min(fh, b.h * 0.6) - 0.5, 2.0, 2.6);
   addDoor(ctx, ff, 0, 1.05, doorH, GLASS, 0.14);
   addFGlowBox(ctx, ff, 0.8, 0.2, 0.05, 0, doorH + 0.27, 0.15, ctx.glow);
 }
@@ -1544,7 +1798,7 @@ function buildLoft(ctx: BuildCtx): void {
   const hz = b.d / 2;
   const ff = frameOf(b.x, b.z, b.w, b.d, ctx.front);
   const span = ff.span;
-  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors, baysW, baysD, sills: false });
+  addTier(ctx, { w: b.w, d: b.d, y0: 0, h: b.h, floors });
   addPlinth(ctx, 0.42, 0.08, STONE);
   addBox(ctx, b.w + 0.24, 0.26, b.d + 0.24, 0, b.h - 0.1, 0, trim);
 
@@ -1563,19 +1817,44 @@ function buildLoft(ctx: BuildCtx): void {
   if (feBay === doorBay) feBay = (feBay + 1) % gaps;
   const feLx = pilX(feBay) + pilGap / 2;
 
-  // Big factory-grid 3D window frames (bright glazing + ink grid) on the front upper floors.
-  const lw = WINDOW.loft;
-  const gWinH = Math.min((lw.top - lw.bot) * fh, 2.0);
-  const gWinW = Math.min(pilGap * 0.64, 1.5);
-  for (let f = 1; f < floors; f++) {
-    const gy = f * fh + ((lw.bot + lw.top) / 2) * fh;
-    for (let g = 0; g < gaps; g++) {
-      addPaneWindow(ctx, ff, pilX(g) + pilGap / 2, gy, gWinW, gWinH, 3, 3, trim2, GLOW_GLASS);
-    }
+  // 1–2 big factory-grid windows on selected front upper floors: one above the
+  // fire-escape bay + occasionally a second in another bay; blank brick elsewhere.
+  const gWinH = Math.min(fh * 0.6, 2.0);
+  const gWinW = Math.min(pilGap * 0.56, 1.35);
+  const upperCount = Math.max(0, floors - 1);
+  const frontPicks = pickSome(
+    rng,
+    Array.from({ length: upperCount }, (_, k) => k + 1),
+    upperCount >= 2 && gaps >= 3 && rng() < 0.65 ? 2 : 1,
+  );
+  const winBays = [feBay];
+  if (frontPicks.length > 1) {
+    let b2 = (feBay + 1) % gaps;
+    if (b2 === feBay) b2 = (b2 + 1) % gaps;
+    winBays.push(b2);
+  }
+  for (let i = 0; i < frontPicks.length; i++) {
+    const f = frontPicks[i]!;
+    const bay = winBays[i] ?? feBay;
+    addPaneWindow(
+      ctx,
+      ff,
+      pilX(bay) + pilGap / 2,
+      f * fh + fh * 0.5,
+      gWinW,
+      gWinH,
+      3,
+      3,
+      trim2,
+      i === 0 && variant % 3 === 0 ? GLOW_OCHRE : GLOW_GLASS,
+    );
   }
 
-  // Brick pilasters, factory-grid windows and a service door on the back/side faces.
+  // Brick pilasters + a service door on one side, and at most one factory window
+  // directly above the service door; back + other side stay blank brick.
   const svcSide = PERP[ctx.front][variant & 1]!;
+  let svcFrame: Frame | null = null;
+  let svcBayW = 0;
   for (const side of [OPP[ctx.front], PERP[ctx.front][0], PERP[ctx.front][1]] as const) {
     const sf = frameOf(b.x, b.z, b.w, b.d, side);
     const sBays = side === 'pz' || side === 'nz' ? baysW : baysD;
@@ -1583,24 +1862,24 @@ function buildLoft(ctx: BuildCtx): void {
     for (let k = 0; k <= sBays; k++) {
       addFBox(ctx, sf, 0.34, pilH, 0.15, -sf.span / 2 + k * bayW, 0.42 + pilH / 2, 0.04, trim2);
     }
-    const sw = Math.min(bayW * 0.62, 1.55);
-    for (let f = 0; f < floors; f++) {
-      const gy = f * fh + ((lw.bot + lw.top) / 2) * fh;
-      for (let bay = 0; bay < sBays; bay++) {
-        if (side === svcSide && f === 0 && bay === 0) continue;
-        addPaneWindow(ctx, sf, -sf.span / 2 + (bay + 0.5) * bayW, gy, sw, gWinH, 3, 3, trim2, GLOW_GLASS);
-      }
-    }
     if (side === svcSide) {
       const lx = -sf.span / 2 + 0.5 * bayW;
       const sdW = Math.min(bayW - 0.55, 1.3);
       const sdH = clamp(fh * 0.72, 1.8, 2.3);
       addDoor(ctx, sf, lx, sdW, sdH, GLASS, 0.08);
       for (let k = 0; k < 2; k++) {
-        addFBox(ctx, sf, sdW * 0.86, 0.05, 0.06, lx, sdH * (0.34 + k * 0.3), 0.13, METAL);
+        addFBox(ctx, sf, sdW * 0.86, 0.05, 0.06, lx, sdH * (0.34 + k * 0.3), 0.19, METAL);
       }
       addFBox(ctx, sf, sdW + 0.36, 0.2, 0.2, lx, sdH + 0.22, 0.07, trim);
+      addFGlowBox(ctx, sf, sdW * 0.6, 0.07, 0.06, lx, sdH + 0.1, 0.11, ctx.glow);
+      svcFrame = sf;
+      svcBayW = bayW;
     }
+  }
+  if (svcFrame && floors >= 2) {
+    const lx = -svcFrame.span / 2 + 0.5 * svcBayW;
+    const sw = Math.min(svcBayW - 0.55, 1.3);
+    addPaneWindow(ctx, svcFrame, lx, fh + fh * 0.5, sw, gWinH, 3, 3, trim2, GLOW_GLASS);
   }
 
   // Roll-up loading door + slats + lintel beam.
@@ -1609,7 +1888,7 @@ function buildLoft(ctx: BuildCtx): void {
   addDoor(ctx, ff, doorLx, doorW, doorH, GLASS, 0.1);
   for (let k = 0; k < 3; k++) {
     const sy = doorH * (0.3 + k * 0.24);
-    if (sy < doorH - 0.15) addFBox(ctx, ff, doorW * 0.86, 0.05, 0.06, doorLx, sy, 0.15, METAL);
+    if (sy < doorH - 0.15) addFBox(ctx, ff, doorW * 0.86, 0.05, 0.06, doorLx, sy, 0.21, METAL);
   }
   addFBox(ctx, ff, doorW + 0.4, 0.22, 0.22, doorLx, doorH + 0.2, 0.08, trim2);
 

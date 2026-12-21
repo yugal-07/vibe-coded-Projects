@@ -478,7 +478,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     const ringGeo = track(new THREE.RingGeometry(2.7, 3.05, 56));
     const innerGeo = track(new THREE.RingGeometry(1.15, 1.3, 48));
     const discGeo = track(new THREE.CircleGeometry(5.2, 40));
-    const beamGeo = track(new THREE.CylinderGeometry(1.1, 2.1, 26, 24, 1, true));
+    const beamGeo = track(new THREE.CylinderGeometry(0.45, 0.72, 26, 24, 1, true));
     beamGeo.translate(0, 13, 0);
     const crystalGeo = track(new THREE.OctahedronGeometry(0.55, 0));
     const beamVertex = /* glsl */ `
@@ -499,7 +499,7 @@ export function createWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         float streak = 0.72 + 0.28 * sin(vUv.x * 42.0 + uTime * 2.2 + v * 14.0);
         float pulse = 0.75 + 0.25 * sin(v * 30.0 - uTime * 3.5);
         float a = fade * streak * pulse * 0.34 * uIntensity;
-        gl_FragColor = vec4(uColor * a * 3.0, 1.0);
+        gl_FragColor = vec4(uColor * a * 1.5, 1.0);
       }
     `;
     DISTRICTS.forEach((d, i) => {

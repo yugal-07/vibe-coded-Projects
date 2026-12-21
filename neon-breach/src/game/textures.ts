@@ -183,9 +183,9 @@ export function createFloorTextures(): { map: THREE.CanvasTexture; roughnessMap:
   return { map, roughnessMap };
 }
 
-// ------------------------------------------------------------------ per-style facade tiles
+// ------------------------------------------------------------------ per-style wall material swatches
 
-/** Coloured-pencil palette (RGB triples on dark warm ink). */
+/** Coloured-pencil palette for the distant skyline tile (RGB triples on dark warm ink). */
 const P = {
   ink: '38, 35, 31',
   cream: '242, 234, 216',
@@ -198,27 +198,26 @@ const P = {
 
 const pc = (color: string, alpha = 1): string => `rgba(${color}, ${alpha})`;
 const TILE = 256;
+/** Deep shadow tone for recessed grooves and cracks. */
+const DARK = '8, 8, 10';
 
 /**
- * Bright coloured-pencil marks (same hues as P, lifted so the sketch pass gives
- * them pencil fills + strong luma edges against the dark wall bases).
+ * Wall swatch tones: near-neutral graphite / chalk greys.
+ *
+ * The sketch pass floods any pixel with linear saturation above ~0.26 (and
+ * l > ~0.09) with a saturated coloured-pencil fill, and these swatches repeat
+ * every 2.5 m — so wall bases stay dark neutral grey and every mark stays a
+ * near-neutral grey/cream: the walls render as paper + ink/graphite linework,
+ * never as coloured patches that tile into window-like grids.
  */
-const B = {
-  cream: '248, 226, 172',
-  stone: '244, 198, 128',
-  teal: '92, 202, 200',
-  prussian: '106, 168, 228',
-  ochre: '242, 184, 88',
-  ochre2: '226, 154, 68',
-  terracotta: '236, 122, 74',
-  rose: '232, 118, 138',
+const W = {
+  chalk: '211, 209, 205',
+  light: '197, 196, 193',
+  line: '181, 181, 179',
+  cool: '172, 181, 188',
+  mid: '124, 124, 123',
+  dim: '88, 88, 87',
 };
-const GLASS_TOP = 'rgb(132, 220, 218)';
-const GLASS_BOT = 'rgb(74, 158, 200)';
-const GLASS_TOP2 = 'rgb(118, 182, 230)';
-const GLASS_BOT2 = 'rgb(70, 134, 190)';
-const WARM_TOP = 'rgb(250, 208, 124)';
-const WARM_BOT = 'rgb(214, 140, 82)';
 
 /** Diagonal pencil hatching clipped to a rectangle. */
 function hatchRect(
@@ -282,27 +281,144 @@ function speckle(
   }
 }
 
-/** Seamless dark wall base: periodic tone bands + inset pencil hatching + wrapped grain. */
-function wallBase(
-  ctx: CanvasRenderingContext2D,
-  rng: () => number,
-  base: [number, number, number],
-  grains: string[],
-  w = TILE,
-  h = TILE,
-): void {
-  for (let y = 0; y < h; y++) {
-    const t = (y / h) * TAU;
-    const k = Math.sin(t) * 5 + Math.sin(t * 3 + 1.1) * 2.2;
+/** Seamless dark neutral base for the wall swatches: periodic drift, faint graphite hatch, wrapped grain. */
+function swatchBase(ctx: CanvasRenderingContext2D, rng: () => number, base: [number, number, number]): void {
+  for (let y = 0; y < TILE; y++) {
+    const t = (y / TILE) * TAU;
+    const k = Math.sin(t) * 3 + Math.sin(t * 2 + 0.4) * 1.2 + Math.sin(t * 3 + 1.1) * 1.3;
     ctx.fillStyle = `rgb(${Math.round(base[0] + k)}, ${Math.round(base[1] + k)}, ${Math.round(base[2] + k)})`;
-    ctx.fillRect(0, y, w, 1);
+    ctx.fillRect(0, y, TILE, 1);
   }
-  hatchRect(ctx, rng, 7, 7, w - 14, h - 14, P.ink, 0.16, 6.5, -1.12, 1.5);
-  hatchRect(ctx, rng, 7, 7, w - 14, h - 14, P.cream, 0.045, 9, 0.92, 1.2);
-  speckle(ctx, rng, w, h, grains);
+  hatchRect(ctx, rng, 0, 0, TILE, TILE, W.light, 0.15, 7.4, -1.12, 1.5);
+  hatchRect(ctx, rng, 0, 0, TILE, TILE, DARK, 0.34, 9, 0.9, 1.6);
+  speckle(ctx, rng, TILE, TILE, [W.light, W.mid, W.dim], 520, 0.1);
 }
 
-/** Hand-inked border (wide soft graphite pass + crisp ink pass). */
+/** Repeat a rect fill across tile edges whenever it overflows the 256 px swatch. */
+function wrapRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  style: string | CanvasGradient,
+): void {
+  ctx.fillStyle = style;
+  for (let dy = -TILE; dy <= TILE; dy += TILE) {
+    for (let dx = -TILE; dx <= TILE; dx += TILE) {
+      const px = x + dx;
+      const py = y + dy;
+      if (px + w <= 0 || px >= TILE || py + h <= 0 || py >= TILE) continue;
+      ctx.fillRect(px, py, w, h);
+    }
+  }
+}
+
+/** Draw a feature at all nine tile offsets so anything crossing an edge wraps. */
+function tileWrap(ctx: CanvasRenderingContext2D, draw: () => void): void {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      ctx.save();
+      ctx.translate(dx * TILE, dy * TILE);
+      draw();
+      ctx.restore();
+    }
+  }
+}
+
+/** Soft wrapped elliptical wash for plaster mottling, soot and grime. */
+function washBlob(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  col: string,
+  alpha: number,
+): void {
+  tileWrap(ctx, () => {
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+    g.addColorStop(0, pc(col, alpha));
+    g.addColorStop(0.6, pc(col, alpha * 0.5));
+    g.addColorStop(1, pc(col, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, TAU);
+    ctx.fill();
+  });
+}
+
+/** Segment layout for hand-drawn joints: [offset, length, wobble, alphaMul]. Built before wrapping. */
+type JointSeg = [number, number, number, number];
+
+function jointSegments(rng: () => number, total: number): JointSeg[] {
+  const out: JointSeg[] = [];
+  let pos = 0;
+  while (pos < total - 0.01) {
+    const len = Math.min(total - pos, 16 + rng() * 30);
+    out.push([pos, len, (rng() - 0.5) * 1.1, 0.74 + rng() * 0.32]);
+    pos += len;
+  }
+  return out;
+}
+
+/** Hand-drawn horizontal joint: dark groove above + neutral chalk/graphite edge with slight per-segment wobble. */
+function handJointH(
+  ctx: CanvasRenderingContext2D,
+  segs: JointSeg[],
+  x0: number,
+  y: number,
+  color: string,
+  alpha: number,
+  lw = 2.6,
+  groove = 2.2,
+): void {
+  for (const [off, len, jit, am] of segs) {
+    const x = x0 + off;
+    const jy = y + jit;
+    const a = alpha * am;
+    const w = lw * (0.82 + am * 0.3);
+    ctx.fillStyle = pc(DARK, 0.62);
+    ctx.fillRect(x, jy - groove, len + 0.5, groove);
+    ctx.fillStyle = pc(color, a);
+    ctx.fillRect(x, jy, len + 0.5, w);
+    ctx.fillStyle = pc(W.chalk, a * 0.42);
+    ctx.fillRect(x + 1.5, jy + w * 0.26, Math.max(0, len - 3), Math.max(0.9, w * 0.24));
+    ctx.fillStyle = pc(DARK, 0.2);
+    ctx.fillRect(x, jy + w, len + 0.5, Math.max(1.3, groove * 0.6));
+  }
+}
+
+/** Hand-drawn vertical joint: dark groove left + neutral chalk/graphite edge with slight per-segment wobble. */
+function handJointV(
+  ctx: CanvasRenderingContext2D,
+  segs: JointSeg[],
+  x: number,
+  y0: number,
+  color: string,
+  alpha: number,
+  lw = 2.4,
+  groove = 2.2,
+): void {
+  for (const [off, len, jit, am] of segs) {
+    const y = y0 + off;
+    const jx = x + jit;
+    const a = alpha * am;
+    const w = lw * (0.82 + am * 0.3);
+    ctx.fillStyle = pc(DARK, 0.62);
+    ctx.fillRect(jx - groove, y, groove, len + 0.5);
+    ctx.fillStyle = pc(color, a);
+    ctx.fillRect(jx, y, w, len + 0.5);
+    ctx.fillStyle = pc(W.chalk, a * 0.42);
+    ctx.fillRect(jx + w * 0.26, y + 1.5, Math.max(0.9, w * 0.24), Math.max(0, len - 3));
+    ctx.fillStyle = pc(DARK, 0.2);
+    ctx.fillRect(jx + w, y, Math.max(1.3, groove * 0.6), len + 0.5);
+  }
+}
+
+/** Hand-drawn rectangle (kept for the skyline tile and glass helpers). */
 function inkRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, lw = 2.5, alpha = 0.9): void {
   ctx.strokeStyle = pc(P.ink, alpha * 0.5);
   ctx.lineWidth = lw * 2.1;
@@ -320,1037 +436,922 @@ function frameFill(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.fillRect(x + w - t, y, t, h);
 }
 
-/** Glazed panel with gradient, diagonal sheen and pencil hatching. Optional custom clip (arches). */
-function glassPane(
+/**
+ * Running-bond masonry: neutral per-brick washes, light graphite mortar strokes and
+ * dark bed/perp grooves. courseH must divide TILE and unitW must be even.
+ */
+function brickWall(
   ctx: CanvasRenderingContext2D,
   rng: () => number,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  top: string,
-  bottom: string,
-  glint = 0.26,
-  clipPath?: () => void,
+  o: {
+    courseH: number;
+    unitW: number;
+    mortar: string;
+    mortarAlpha: number;
+    mortarLw?: number;
+    washes: string[];
+    washAlpha?: number;
+  },
 ): void {
-  ctx.save();
-  if (clipPath) clipPath();
-  else {
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-  }
-  ctx.clip();
-  const g = ctx.createLinearGradient(x, y, x + w * 0.15, y + h);
-  g.addColorStop(0, top);
-  g.addColorStop(1, bottom);
-  ctx.fillStyle = g;
-  ctx.fillRect(x, y, w, h);
-  const gw = Math.max(5, w * 0.15);
-  ctx.fillStyle = pc(P.cream, glint);
-  ctx.beginPath();
-  ctx.moveTo(x + w * 0.14, y);
-  ctx.lineTo(x + w * 0.14 + gw, y);
-  ctx.lineTo(x + w * 0.62 + gw * 0.45, y + h);
-  ctx.lineTo(x + w * 0.62, y + h);
-  ctx.closePath();
-  ctx.fill();
-  const gw2 = Math.max(2, w * 0.05);
-  ctx.fillStyle = pc(P.cream, glint * 0.45);
-  ctx.beginPath();
-  ctx.moveTo(x + w * 0.82, y);
-  ctx.lineTo(x + w * 0.82 + gw2, y);
-  ctx.lineTo(x + w * 1.02 + gw2, y + h);
-  ctx.lineTo(x + w * 1.02, y + h);
-  ctx.closePath();
-  ctx.fill();
-  hatchRect(ctx, rng, x, y, w, h, P.ink, 0.22, 4.8, -1.08, 1.3);
-  ctx.restore();
-}
+  const { courseH, unitW, mortar, mortarAlpha, mortarLw = 2.2, washes, washAlpha = 0.2 } = o;
+  const rows = Math.round(TILE / courseH);
+  const cols = Math.round(TILE / unitW);
 
-/** Seamless running-bond masonry joints (horizontal courses wrap at y=0/h, vertical joints at x=0/w). */
-function runningBond(
-  ctx: CanvasRenderingContext2D,
-  rng: () => number,
-  courseH: number,
-  unitW: number,
-  color: string,
-  alpha: number,
-  highlight?: string,
-  lw = 1.6,
-  w = TILE,
-  h = TILE,
-): void {
-  const rows = Math.round(h / courseH);
-  const rowAlpha: number[] = [];
-  for (let r = 0; r < rows; r++) rowAlpha.push(alpha * (0.78 + rng() * 0.22));
-  for (let y = 0; y <= h; y += courseH) {
-    const a = rowAlpha[Math.round(y / courseH) % rows]!;
-    ctx.fillStyle = pc(color, a);
-    ctx.fillRect(0, y - lw / 2, w, lw);
-    if (highlight) {
-      ctx.fillStyle = pc(highlight, a * 0.5);
-      ctx.fillRect(0, y + lw / 2, w, 1.2);
-    }
-  }
+  // Per-brick tone variation (the same brick continues across the tile edge).
   for (let r = 0; r < rows; r++) {
-    const y0 = r * courseH;
     const off = (r % 2) * (unitW / 2);
-    for (let x = off; x <= w; x += unitW) {
-      const edge = x === 0 || x === w;
-      const a = edge ? rowAlpha[r]! * 0.9 : alpha * (0.72 + rng() * 0.28);
-      ctx.fillStyle = pc(color, a);
-      ctx.fillRect(x - lw / 2, y0 + lw, lw, courseH - lw * 2);
-    }
-  }
-}
-
-/** Glass curtain-wall bay. */
-function drawTower(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [26, 31, 42], [P.prussian, P.teal, P.cream]);
-  // curtain-wall pier joints: ink seams + bright teal / ochre pencil lines
-  ctx.fillStyle = pc(P.ink, 0.75);
-  ctx.fillRect(12, 10, 3, TILE - 20);
-  ctx.fillRect(TILE - 15, 10, 3, TILE - 20);
-  ctx.fillRect(12, 10, TILE - 24, 3);
-  ctx.fillRect(12, TILE - 13, TILE - 24, 3);
-  ctx.fillStyle = pc(B.teal, 0.85);
-  ctx.fillRect(17, 15, 3, TILE - 30);
-  ctx.fillRect(TILE - 20, 15, 3, TILE - 30);
-  ctx.fillStyle = pc(B.ochre, 0.85);
-  ctx.fillRect(17, 16, TILE - 34, 3);
-  ctx.fillRect(17, TILE - 19, TILE - 34, 3);
-
-  // one big glazed curtain bay
-  const gx = 26;
-  const gy = 14;
-  const gw = 204;
-  const gh = 186;
-  glassPane(ctx, rng, gx, gy, gw, gh, GLASS_TOP, GLASS_BOT, 0.3);
-  // bright lit interiors behind the glass
-  ctx.fillStyle = pc(B.ochre, 0.9);
-  ctx.fillRect(gx + 12, gy + 18, 52, 13);
-  ctx.fillStyle = pc(B.cream, 0.8);
-  ctx.fillRect(gx + 14, gy + 36, 34, 7);
-  ctx.fillStyle = pc(B.rose, 0.8);
-  ctx.fillRect(gx + 12, gy + gh - 42, 42, 22);
-  ctx.fillStyle = pc(B.teal, 0.9);
-  ctx.fillRect(gx + gw * 0.46, gy + gh - 34, 38, 18);
-  ctx.fillStyle = pc(B.ochre, 0.9);
-  ctx.fillRect(gx + gw - 64, gy + gh - 46, 50, 26);
-  // cool darker reflected block (still an ink-edged silhouette)
-  ctx.fillStyle = pc(P.ink, 0.36);
-  ctx.fillRect(gx + gw * 0.64, gy + 10, 48, 70);
-  ctx.fillStyle = pc(B.prussian, 0.65);
-  ctx.fillRect(gx + gw * 0.64 + 5, gy + 16, 13, 58);
-  hatchRect(ctx, rng, gx, gy, gw, gh, P.ink, 0.16, 5.5, -1.08, 1.1);
-  // 3-pane curtain wall: mullions + transom
-  ctx.fillStyle = pc(P.ink, 0.95);
-  for (const mx of [gx + gw / 3, gx + (gw * 2) / 3]) ctx.fillRect(mx - 3, gy, 6, gh);
-  ctx.fillRect(gx, gy + gh * 0.44 - 2.5, gw, 5);
-  ctx.fillStyle = pc(B.ochre, 0.8);
-  ctx.fillRect(gx + gw / 3 + 3, gy, 2, gh);
-  ctx.fillRect(gx + (gw * 2) / 3 + 3, gy, 2, gh);
-  ctx.fillRect(gx, gy + gh * 0.44 + 2.5, gw, 2);
-  // dark metal frame + bright ochre/cream pencil edge
-  frameFill(ctx, gx, gy, gw, gh, P.ink, 6, 0.95);
-  ctx.strokeStyle = pc(B.ochre, 0.9);
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(gx + 7.5, gy + 7.5, gw - 15, gh - 15);
-  ctx.strokeStyle = pc(B.cream, 0.6);
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(gx + 10, gy + 10, gw - 20, gh - 20);
-  inkRect(ctx, gx, gy, gw, gh, 2.2, 0.9);
-
-  // spandrel panel band with bright trim
-  const sy = 208;
-  const sh = 34;
-  const sg = ctx.createLinearGradient(0, sy, 0, sy + sh);
-  sg.addColorStop(0, 'rgb(112, 132, 166)');
-  sg.addColorStop(1, 'rgb(52, 64, 88)');
-  ctx.fillStyle = sg;
-  ctx.fillRect(20, sy, TILE - 40, sh);
-  ctx.fillStyle = pc(B.ochre, 0.95);
-  ctx.fillRect(20, sy + 4, TILE - 40, 5);
-  ctx.fillStyle = pc(B.cream, 0.7);
-  ctx.fillRect(20, sy + 9, TILE - 40, 2);
-  ctx.fillStyle = pc(B.teal, 0.85);
-  ctx.fillRect(20, sy + sh - 10, TILE - 40, 4);
-  ctx.fillStyle = pc(P.ink, 0.9);
-  ctx.fillRect(91, sy, 3, sh);
-  ctx.fillRect(163, sy, 3, sh);
-  hatchRect(ctx, rng, 20, sy, TILE - 40, sh, P.ink, 0.2, 4.5, -1.05, 1.2);
-  inkRect(ctx, 20, sy, TILE - 40, sh, 2.2, 0.9);
-}
-
-/** Ribbon window band with stone spandrel. */
-function drawOffice(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [42, 38, 33], [P.cream, P.ochre, P.terracotta]);
-  // bright lintel / name band above the ribbon
-  ctx.fillStyle = pc(B.ochre, 0.96);
-  ctx.fillRect(14, 20, TILE - 28, 12);
-  ctx.fillStyle = pc(B.cream, 0.7);
-  ctx.fillRect(16, 22, TILE - 32, 3);
-  hatchRect(ctx, rng, 14, 20, TILE - 28, 12, P.ink, 0.24, 4.5, -0.9, 1.2);
-  inkRect(ctx, 14, 20, TILE - 28, 12, 2.2, 0.95);
-
-  const wx = 12;
-  const wy = 44;
-  const ww = 232;
-  const wh = 100;
-  ctx.fillStyle = pc(P.ink, 0.75);
-  ctx.fillRect(wx - 3, wy - 5, ww + 6, 5);
-  glassPane(ctx, rng, wx, wy, ww, wh, GLASS_TOP2, GLASS_BOT2, 0.28);
-  const panes = 3;
-  const pw = ww / panes;
-  // bright interior: ochre blinds left, lit ceiling + gold panel middle, rose/teal right
-  ctx.fillStyle = pc(B.ochre, 0.92);
-  ctx.fillRect(wx + 10, wy + 10, pw - 22, 16);
-  ctx.fillStyle = pc(B.terracotta, 0.88);
-  ctx.fillRect(wx + 10, wy + 30, pw - 22, 9);
-  ctx.fillStyle = pc(B.cream, 0.8);
-  ctx.fillRect(wx + pw + 14, wy + 12, pw - 26, 9);
-  ctx.fillStyle = pc(B.ochre, 0.9);
-  ctx.fillRect(wx + pw + 14, wy + 26, pw * 0.42, 34);
-  ctx.fillStyle = pc(B.rose, 0.82);
-  ctx.fillRect(wx + pw * 2 + 14, wy + 14, pw - 34, 10);
-  ctx.fillStyle = pc(B.teal, 0.9);
-  ctx.fillRect(wx + pw * 2 + 12, wy + wh - 42, pw - 26, 28);
-  // venetian blind bars in right pane
-  ctx.fillStyle = pc(P.ink, 0.55);
-  for (let b = 0; b < 5; b++) ctx.fillRect(wx + pw * 2 + 12, wy + 30 + b * 9, pw - 26, 2.5);
-  hatchRect(ctx, rng, wx, wy, ww, wh, P.ink, 0.15, 5.5, -1.08, 1.1);
-  ctx.fillStyle = pc(P.ink, 0.95);
-  for (let i = 1; i < panes; i++) ctx.fillRect(wx + i * pw - 3, wy, 6, wh);
-  ctx.fillStyle = pc(B.ochre, 0.75);
-  for (let i = 1; i < panes; i++) ctx.fillRect(wx + i * pw + 3, wy, 2, wh);
-  frameFill(ctx, wx, wy, ww, wh, P.ink, 6, 0.95);
-  ctx.strokeStyle = pc(B.ochre, 0.88);
-  ctx.lineWidth = 2.2;
-  ctx.strokeRect(wx + 8, wy + 8, ww - 16, wh - 16);
-  inkRect(ctx, wx, wy, ww, wh, 2.2, 0.9);
-
-  // bright sill bar
-  ctx.fillStyle = pc(B.cream, 0.96);
-  ctx.fillRect(10, wy + wh + 2, TILE - 20, 8);
-  ctx.fillStyle = pc(B.ochre, 0.92);
-  ctx.fillRect(10, wy + wh + 6, TILE - 20, 3);
-  inkRect(ctx, 10, wy + wh + 2, TILE - 20, 8, 1.8, 0.92);
-
-  // stone spandrel under the ribbon with bright joints + courses
-  const sy = 160;
-  const sh = 52;
-  ctx.fillStyle = 'rgb(78, 72, 62)';
-  ctx.fillRect(wx, sy, ww, sh);
-  ctx.fillStyle = pc(B.ochre, 0.88);
-  ctx.fillRect(wx, sy, ww, 4);
-  ctx.fillStyle = pc(B.cream, 0.6);
-  ctx.fillRect(wx, sy + 4, ww, 2);
-  ctx.fillStyle = pc(B.ochre, 0.75);
-  for (const cy of [sy + 22, sy + 40]) ctx.fillRect(wx, cy, ww, 2.5);
-  ctx.fillStyle = pc(B.cream, 0.4);
-  for (const cy of [sy + 24.5, sy + 42.5]) ctx.fillRect(wx, cy, ww, 1.2);
-  for (const jx of [wx + ww / 4, wx + ww / 2, wx + (ww * 3) / 4]) {
-    ctx.fillStyle = pc(P.ink, 0.9);
-    ctx.fillRect(jx - 1.5, sy + 6, 3, sh - 6);
-    ctx.fillStyle = pc(B.ochre, 0.6);
-    ctx.fillRect(jx + 1.5, sy + 6, 1.5, sh - 6);
-  }
-  hatchRect(ctx, rng, wx, sy, ww, sh, P.ink, 0.2, 4.2, -0.6, 1.2);
-  inkRect(ctx, wx, sy, ww, sh, 2.2, 0.9);
-  ctx.fillStyle = pc(P.ink, 0.45);
-  ctx.fillRect(wx, sy + sh + 2, ww, 5);
-  // base trim line
-  ctx.fillStyle = pc(B.teal, 0.85);
-  ctx.fillRect(12, 232, TILE - 24, 3.5);
-  ctx.fillStyle = pc(P.ink, 0.9);
-  ctx.fillRect(12, 235.5, TILE - 24, 2);
-}
-
-/** One domestic sash window with sill, shutters and a window box. */
-function drawApartment(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [44, 35, 34], [P.rose, P.cream, P.terracotta]);
-  // floor trim line near the base
-  ctx.fillStyle = pc(B.ochre, 0.88);
-  ctx.fillRect(8, 234, TILE - 16, 3.5);
-  ctx.fillStyle = pc(P.ink, 0.9);
-  ctx.fillRect(8, 237.5, TILE - 16, 2);
-
-  // bright louvred shutters flanking the opening
-  for (const sx of [34, 192]) {
-    ctx.fillStyle = pc(B.prussian, 0.97);
-    ctx.fillRect(sx, 52, 30, 118);
-    ctx.fillStyle = pc(B.teal, 0.8);
-    ctx.fillRect(sx + 3, 56, 6, 110);
-    ctx.fillStyle = pc(P.ink, 0.92);
-    for (let i = 0; i < 8; i++) ctx.fillRect(sx + 6, 62 + i * 13, 20, 3);
-    ctx.fillStyle = pc(B.cream, 0.65);
-    for (let i = 0; i < 8; i++) ctx.fillRect(sx + 6, 65 + i * 13, 20, 1.4);
-    hatchRect(ctx, rng, sx, 52, 30, 118, P.ink, 0.16, 4.5, -1.1, 1.2);
-    inkRect(ctx, sx, 52, 30, 118, 2.4, 0.95);
-  }
-
-  // bright lintel
-  ctx.fillStyle = pc(B.ochre, 0.97);
-  ctx.fillRect(66, 36, 124, 12);
-  ctx.fillStyle = pc(B.cream, 0.7);
-  ctx.fillRect(70, 38, 116, 3);
-  hatchRect(ctx, rng, 66, 36, 124, 12, P.ink, 0.24, 4, -0.6, 1.1);
-  inkRect(ctx, 66, 36, 124, 12, 2.2, 0.92);
-
-  const wx = 70;
-  const wy = 52;
-  const ww = 116;
-  const wh = 112;
-  // bright warm lit interior with rose curtains
-  glassPane(ctx, rng, wx, wy, ww, wh, WARM_TOP, WARM_BOT, 0.26);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(wx, wy, ww, wh);
-  ctx.clip();
-  ctx.fillStyle = pc(B.rose, 0.92);
-  ctx.beginPath();
-  ctx.moveTo(wx, wy);
-  ctx.lineTo(wx + 30, wy);
-  ctx.quadraticCurveTo(wx + 16, wy + wh * 0.5, wx + 24, wy + wh);
-  ctx.lineTo(wx, wy + wh);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(wx + ww, wy);
-  ctx.lineTo(wx + ww - 30, wy);
-  ctx.quadraticCurveTo(wx + ww - 16, wy + wh * 0.5, wx + ww - 24, wy + wh);
-  ctx.lineTo(wx + ww, wy + wh);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = pc(P.ink, 0.6);
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.moveTo(wx + 6 + i * 6, wy + 3);
-    ctx.quadraticCurveTo(wx + 3 + i * 6, wy + wh * 0.5, wx + 7 + i * 6, wy + wh - 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(wx + ww - 6 - i * 6, wy + 3);
-    ctx.quadraticCurveTo(wx + ww - 3 - i * 6, wy + wh * 0.5, wx + ww - 7 - i * 6, wy + wh - 2);
-    ctx.stroke();
-  }
-  // lamp glow + teal vase/plant pot on the sill
-  ctx.fillStyle = pc(B.cream, 0.85);
-  ctx.fillRect(wx + 40, wy + 16, 34, 9);
-  ctx.fillStyle = pc(B.ochre, 0.85);
-  ctx.fillRect(wx + 40, wy + 30, 34, 22);
-  ctx.fillStyle = pc(B.teal, 0.9);
-  ctx.fillRect(wx + 80, wy + wh - 30, 14, 22);
-  ctx.restore();
-  hatchRect(ctx, rng, wx, wy, ww, wh, P.ink, 0.16, 5.5, -1.1, 1.1);
-
-  // bright ochre frame + dark ink sash bars
-  frameFill(ctx, wx, wy, ww, wh, B.ochre, 7, 0.97);
-  frameFill(ctx, wx, wy, ww, wh, P.ink, 2.5, 0.95);
-  ctx.fillStyle = pc(P.ink, 0.95);
-  ctx.fillRect(wx + ww / 2 - 3, wy, 6, wh);
-  ctx.fillRect(wx, wy + wh * 0.5 - 2.5, ww, 5);
-  ctx.fillStyle = pc(B.cream, 0.8);
-  ctx.fillRect(wx + ww / 2 + 3, wy + 7, 2, wh - 14);
-  ctx.fillRect(wx + 7, wy + wh * 0.5 + 2.5, ww - 14, 1.6);
-  inkRect(ctx, wx, wy, ww, wh, 2.4, 0.95);
-
-  // bright stone sill + shadow
-  const sy = wy + wh;
-  ctx.fillStyle = pc(B.cream, 0.97);
-  ctx.fillRect(60, sy, 136, 12);
-  ctx.fillStyle = pc(B.ochre, 0.92);
-  ctx.fillRect(60, sy + 6, 136, 4);
-  hatchRect(ctx, rng, 60, sy, 136, 12, P.ink, 0.22, 3.8, -0.5, 1.1);
-  inkRect(ctx, 60, sy, 136, 12, 2.2, 0.92);
-  ctx.fillStyle = pc(P.ink, 0.6);
-  ctx.fillRect(64, sy + 14, 128, 5);
-
-  // window box: teal foliage + rose blooms in a terracotta trough
-  ctx.fillStyle = pc(B.teal, 0.95);
-  for (const [bx, by, r] of [
-    [82, 180, 10],
-    [100, 174, 9],
-    [120, 179, 11],
-    [142, 173, 9],
-    [160, 179, 11],
-    [176, 176, 8],
-  ] as const) {
-    ctx.beginPath();
-    ctx.arc(bx, by, r, 0, TAU);
-    ctx.fill();
-  }
-  ctx.fillStyle = pc(B.rose, 0.97);
-  for (const [bx, by] of [
-    [90, 171],
-    [112, 166],
-    [134, 172],
-    [156, 167],
-    [172, 173],
-  ] as const) {
-    ctx.beginPath();
-    ctx.arc(bx, by, 4.5, 0, TAU);
-    ctx.fill();
-  }
-  ctx.fillStyle = pc(B.terracotta, 0.97);
-  ctx.fillRect(64, 186, 128, 18);
-  ctx.fillStyle = pc(B.ochre, 0.9);
-  ctx.fillRect(64, 186, 128, 4.5);
-  hatchRect(ctx, rng, 64, 186, 128, 18, P.ink, 0.24, 4, -0.7, 1.2);
-  inkRect(ctx, 64, 186, 128, 18, 2.4, 0.95);
-}
-
-/** Bold brick industrial bay: two multi-pane factory windows, slatted roller door, sign, louvre and pipe. */
-function drawIndustrial(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [46, 38, 30], [P.ochre, P.terracotta, P.cream]);
-  runningBond(ctx, rng, 16, 32, B.ochre, 0.7, B.cream, 2);
-
-  // two large bright multi-pane factory windows
-  for (const wx of [18, 106]) {
-    const wy = 22;
-    const ww = 80;
-    const wh = 82;
-    ctx.fillStyle = pc(P.ink, 0.85);
-    ctx.fillRect(wx - 5, wy - 7, ww + 10, 7);
-    glassPane(ctx, rng, wx, wy, ww, wh, GLASS_TOP, GLASS_BOT, 0.3);
-    // bright lit panes
-    ctx.fillStyle = pc(B.ochre, 0.9);
-    ctx.fillRect(wx + 5, wy + 5, ww / 2 - 10, wh / 2 - 9);
-    ctx.fillStyle = pc(B.cream, 0.7);
-    ctx.fillRect(wx + ww / 2 + 5, wy + 5, ww / 2 - 10, 14);
-    ctx.fillStyle = pc(B.rose, 0.75);
-    ctx.fillRect(wx + 5, wy + wh / 2 + 5, ww / 2 - 10, 16);
-    ctx.fillStyle = pc(B.teal, 0.85);
-    ctx.fillRect(wx + ww / 2 + 6, wy + wh / 2 + 7, 18, 18);
-    hatchRect(ctx, rng, wx, wy, ww, wh, P.ink, 0.16, 4.8, -1.05, 1.1);
-    // 2x2 ink mullions + bright offset lines
-    ctx.fillStyle = pc(P.ink, 0.95);
-    ctx.fillRect(wx + ww / 2 - 3, wy, 6, wh);
-    ctx.fillRect(wx, wy + wh / 2 - 3, ww, 6);
-    ctx.fillStyle = pc(B.ochre, 0.75);
-    ctx.fillRect(wx + ww / 2 + 3, wy, 1.8, wh);
-    ctx.fillRect(wx, wy + wh / 2 + 3, ww, 1.8);
-    // dark frame + bright ochre pencil edge
-    frameFill(ctx, wx, wy, ww, wh, P.ink, 6, 0.95);
-    ctx.strokeStyle = pc(B.ochre, 0.92);
-    ctx.lineWidth = 2.2;
-    ctx.strokeRect(wx + 8, wy + 8, ww - 16, wh - 16);
-    inkRect(ctx, wx, wy, ww, wh, 2.2, 0.92);
-    // bright sill
-    ctx.fillStyle = pc(B.ochre, 0.97);
-    ctx.fillRect(wx - 7, wy + wh, ww + 14, 9);
-    ctx.fillStyle = pc(B.cream, 0.75);
-    ctx.fillRect(wx - 5, wy + wh + 2, ww + 10, 2.5);
-    inkRect(ctx, wx - 7, wy + wh, ww + 14, 9, 2, 0.92);
-  }
-
-  // hazard chevron band across the bay (period divides TILE so repeats meet cleanly)
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 119, TILE, 11);
-  ctx.clip();
-  ctx.fillStyle = pc(B.ochre, 0.97);
-  ctx.fillRect(0, 119, TILE, 11);
-  ctx.fillStyle = pc(P.ink, 0.96);
-  for (let i = 0; i < 8; i++) {
-    const x0 = i * 32;
-    ctx.beginPath();
-    ctx.moveTo(x0, 119);
-    ctx.lineTo(x0 + 14, 119);
-    ctx.lineTo(x0 + 28, 130);
-    ctx.lineTo(x0 + 14, 130);
-    ctx.closePath();
-    ctx.fill();
-  }
-  hatchRect(ctx, rng, 0, 119, TILE, 11, P.ink, 0.16, 4.5, -0.8, 1);
-  ctx.restore();
-  ctx.fillStyle = pc(P.ink, 0.96);
-  ctx.fillRect(0, 117, TILE, 2.5);
-  ctx.fillRect(0, 130, TILE, 2.5);
-
-  // large bright slatted roller / loading door
-  const dx = 18;
-  const dy = 136;
-  const dw = 122;
-  const dh = 106;
-  ctx.fillStyle = pc(P.ink, 0.9);
-  ctx.fillRect(dx - 4, dy - 6, dw + 8, 6);
-  for (let k = 0; k * 11 < dh; k++) {
-    const y = dy + k * 11;
-    const h = Math.min(11, dy + dh - y);
-    ctx.fillStyle = pc(k % 2 === 0 ? B.ochre : B.ochre2, 0.97);
-    ctx.fillRect(dx, y, dw, h);
-    ctx.fillStyle = pc(P.ink, 0.92);
-    ctx.fillRect(dx, y + h - 3, dw, 3);
-    ctx.fillStyle = pc(B.cream, 0.65);
-    ctx.fillRect(dx + 2, y + 1.5, dw - 4, 1.6);
-  }
-  // small bright teal vision panels in the door
-  for (const vx of [dx + 16, dx + dw - 40]) {
-    glassPane(ctx, rng, vx, dy + 28, 24, 26, GLASS_TOP, GLASS_BOT, 0.2);
-    inkRect(ctx, vx, dy + 28, 24, 26, 2, 0.95);
-  }
-  hatchRect(ctx, rng, dx, dy, dw, dh, P.ink, 0.16, 5, -1.1, 1.2);
-  frameFill(ctx, dx, dy, dw, dh, P.ink, 7, 0.95);
-  ctx.strokeStyle = pc(B.ochre, 0.95);
-  ctx.lineWidth = 2.2;
-  ctx.strokeRect(dx + 9, dy + 9, dw - 18, dh - 18);
-  inkRect(ctx, dx, dy, dw, dh, 2.4, 0.95);
-  ctx.fillStyle = pc(B.terracotta, 0.95);
-  ctx.fillRect(dx, dy + dh, dw, 6);
-  inkRect(ctx, dx, dy + dh, dw, 6, 1.8, 0.9);
-
-  // painted number sign board ("07")
-  const sx = 150;
-  const sy = 136;
-  const sw = 62;
-  const sh = 40;
-  ctx.fillStyle = pc(B.ochre, 0.97);
-  ctx.fillRect(sx, sy, sw, sh);
-  ctx.fillStyle = pc(B.cream, 0.7);
-  ctx.fillRect(sx + 3, sy + 3, sw - 6, 4);
-  ctx.strokeStyle = pc(P.ink, 0.96);
-  ctx.lineWidth = 4;
-  ctx.strokeRect(sx + 12, sy + 12, 14, 22);
-  ctx.fillStyle = pc(P.ink, 0.96);
-  ctx.fillRect(sx + 36, sy + 12, 16, 4);
-  ctx.fillRect(sx + 46, sy + 16, 4, 18);
-  hatchRect(ctx, rng, sx, sy, sw, sh, P.ink, 0.16, 4.5, -0.9, 1.1);
-  inkRect(ctx, sx, sy, sw, sh, 2.4, 0.95);
-
-  // bright teal louvre vent below the sign
-  const vx2 = 150;
-  const vy2 = 184;
-  const vw2 = 62;
-  const vh2 = 58;
-  ctx.fillStyle = pc(B.teal, 0.96);
-  ctx.fillRect(vx2, vy2, vw2, vh2);
-  for (let i = 0; i < 6; i++) {
-    ctx.fillStyle = pc(P.ink, 0.92);
-    ctx.fillRect(vx2 + 6, vy2 + 8 + i * 8, vw2 - 12, 3);
-    ctx.fillStyle = pc(B.cream, 0.65);
-    ctx.fillRect(vx2 + 6, vy2 + 11 + i * 8, vw2 - 12, 1.5);
-  }
-  hatchRect(ctx, rng, vx2, vy2, vw2, vh2, P.ink, 0.16, 4.5, -1.0, 1.1);
-  inkRect(ctx, vx2, vy2, vw2, vh2, 2.4, 0.95);
-
-  // exterior drainpipe running full height (wraps cleanly across floors)
-  const px = 220;
-  ctx.fillStyle = pc(B.prussian, 0.96);
-  ctx.fillRect(px, 0, 16, TILE);
-  ctx.fillStyle = pc(B.teal, 0.9);
-  ctx.fillRect(px + 2, 0, 5, TILE);
-  ctx.fillStyle = pc(B.cream, 0.7);
-  ctx.fillRect(px + 3, 0, 1.8, TILE);
-  ctx.fillStyle = pc(P.ink, 0.96);
-  ctx.fillRect(px - 2, 0, 2.5, TILE);
-  ctx.fillRect(px + 15.5, 0, 2.5, TILE);
-  hatchRect(ctx, rng, px - 2, 8, 20, TILE - 16, P.ink, 0.16, 5, -1.15, 1.1);
-  // bright ochre pipe clamps
-  for (const py of [16, 64, 112, 160, 208]) {
-    ctx.fillStyle = pc(B.ochre, 0.97);
-    ctx.fillRect(px - 5, py, 26, 8);
-    ctx.fillStyle = pc(P.ink, 0.9);
-    ctx.fillRect(px - 5, py + 7, 26, 2);
-    ctx.fillRect(px - 5, py - 2, 26, 2);
-  }
-}
-
-/** Storefront bay: full-width striped scalloped awning, sign board and display window. */
-function drawShop(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [38, 32, 34], [P.terracotta, P.rose, P.cream]);
-
-  const ay = 16;
-  const ah = 46;
-  const stripes = 8;
-  const sw = TILE / stripes;
-  const scallop = sw / 2;
-  // shadow below the awning
-  const shd = ctx.createLinearGradient(0, ay + ah, 0, ay + ah + 26);
-  shd.addColorStop(0, pc(P.ink, 0.55));
-  shd.addColorStop(1, pc(P.ink, 0));
-  ctx.fillStyle = shd;
-  ctx.fillRect(0, ay + ah, TILE, 26);
-  // bright stripes with scalloped valance (8 across => seam falls on a boundary)
-  for (let i = 0; i < stripes; i++) {
-    const x0 = i * sw;
-    ctx.fillStyle = i % 2 === 0 ? pc(B.terracotta, 0.97) : pc(B.cream, 0.97);
-    ctx.beginPath();
-    ctx.moveTo(x0, ay);
-    ctx.lineTo(x0 + sw, ay);
-    ctx.lineTo(x0 + sw, ay + ah);
-    ctx.arc(x0 + sw / 2, ay + ah, scallop, 0, Math.PI);
-    ctx.closePath();
-    ctx.fill();
-  }
-  const ag = ctx.createLinearGradient(0, ay, 0, ay + ah);
-  ag.addColorStop(0, pc(B.cream, 0.18));
-  ag.addColorStop(0.5, pc(P.ink, 0));
-  ag.addColorStop(1, pc(P.ink, 0.28));
-  ctx.fillStyle = ag;
-  ctx.fillRect(0, ay, TILE, ah);
-  hatchRect(ctx, rng, 4, ay, TILE - 8, ah, P.ink, 0.18, 4.5, -1.15, 1.2);
-  for (let i = 0; i < stripes; i++) {
-    const x0 = i * sw;
-    ctx.beginPath();
-    ctx.arc(x0 + sw / 2, ay + ah, scallop, 0, Math.PI);
-    ctx.strokeStyle = pc(P.ink, 0.92);
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = pc(B.cream, 0.5);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  ctx.fillStyle = pc(P.ink, 0.95);
-  ctx.fillRect(0, ay - 2, TILE, 4);
-  ctx.fillStyle = pc(B.ochre, 0.95);
-  ctx.fillRect(0, ay - 6, TILE, 2.5);
-
-  // bright teal sign board with ochre lettering blocks
-  ctx.fillStyle = pc(B.teal, 0.97);
-  ctx.fillRect(54, 76, 148, 24);
-  ctx.fillStyle = pc(B.cream, 0.65);
-  ctx.fillRect(57, 79, 142, 3);
-  ctx.fillStyle = pc(B.ochre, 0.97);
-  ctx.fillRect(68, 86, 30, 6);
-  ctx.fillRect(104, 86, 44, 6);
-  ctx.fillRect(154, 86, 24, 6);
-  ctx.fillStyle = pc(B.rose, 0.97);
-  ctx.fillRect(62, 86, 4, 6);
-  hatchRect(ctx, rng, 54, 76, 148, 24, P.ink, 0.16, 4.5, -0.9, 1.1);
-  inkRect(ctx, 54, 76, 148, 24, 2.2, 0.95);
-
-  // storefront
-  const wx = 20;
-  const wy = 108;
-  const ww = 216;
-  const wh = 112;
-  const ty = wy + 30;
-  ctx.fillStyle = pc(P.ink, 0.8);
-  ctx.fillRect(wx - 5, wy - 5, ww + 10, 5);
-  glassPane(ctx, rng, wx, wy, ww, wh, GLASS_TOP, GLASS_BOT, 0.28);
-
-  // left pane: bright ochre display interior with shelves and goods
-  ctx.fillStyle = pc(B.ochre, 0.9);
-  ctx.fillRect(wx + 8, ty + 6, 88, 66);
-  ctx.fillStyle = pc(B.cream, 0.75);
-  ctx.fillRect(wx + 12, ty + 10, 80, 7);
-  const goodsColors = [B.cream, B.terracotta, B.teal, B.ochre, B.rose];
-  for (const shelfY of [ty + 28, ty + 52]) {
-    ctx.fillStyle = pc(P.ink, 0.92);
-    ctx.fillRect(wx + 14, shelfY, 78, 3);
-    for (let i = 0; i < 5; i++) {
-      const hgt = 10 + rng() * 10;
-      ctx.fillStyle = pc(goodsColors[Math.floor(rng() * goodsColors.length)]!, 0.96);
-      ctx.fillRect(wx + 18 + i * 15, shelfY - hgt, 10, hgt);
-      ctx.strokeStyle = pc(P.ink, 0.8);
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(wx + 18 + i * 15, shelfY - hgt, 10, hgt);
-    }
-  }
-  // right pane: bright cool glass, hanging lamp and a rose plinth display
-  ctx.fillStyle = pc(B.prussian, 0.6);
-  ctx.fillRect(wx + ww / 2 + 12, ty + 6, 86, 64);
-  ctx.fillStyle = pc(B.cream, 0.9);
-  ctx.beginPath();
-  ctx.ellipse(wx + 162, ty + 16, 26, 8, 0, 0, TAU);
-  ctx.fill();
-  ctx.fillStyle = pc(P.ink, 0.85);
-  ctx.fillRect(wx + 124, ty + 56, 86, 3);
-  ctx.fillStyle = pc(B.rose, 0.97);
-  ctx.fillRect(wx + 142, ty + 32, 46, 24);
-  ctx.strokeStyle = pc(B.cream, 0.85);
-  ctx.lineWidth = 2;
-  ctx.strokeRect(wx + 142, ty + 32, 46, 24);
-  hatchRect(ctx, rng, wx, wy, ww, wh, P.ink, 0.15, 5.5, -1.08, 1.1);
-
-  // bright transom lights + ink frame
-  ctx.fillStyle = pc(B.cream, 0.92);
-  ctx.fillRect(wx + 12, wy + 8, 86, 14);
-  ctx.fillRect(wx + 114, wy + 8, 86, 14);
-  ctx.fillStyle = pc(P.ink, 0.96);
-  ctx.fillRect(wx, ty - 3, ww, 6);
-  ctx.fillRect(wx + ww / 2 - 4, wy, 8, wh);
-  ctx.fillStyle = pc(B.ochre, 0.9);
-  ctx.fillRect(wx + ww / 2 + 4, wy, 2, wh);
-  ctx.fillRect(wx, ty + 3, ww, 1.8);
-  frameFill(ctx, wx, wy, ww, wh, P.ink, 7, 0.95);
-  ctx.strokeStyle = pc(B.ochre, 0.95);
-  ctx.lineWidth = 2.4;
-  ctx.strokeRect(wx + 9, wy + 9, ww - 18, wh - 18);
-  inkRect(ctx, wx, wy, ww, wh, 2.4, 0.92);
-
-  // stall riser with bright trim
-  ctx.fillStyle = 'rgb(64, 54, 46)';
-  ctx.fillRect(18, 228, 220, 16);
-  ctx.fillStyle = pc(B.ochre, 0.95);
-  ctx.fillRect(18, 228, 220, 4);
-  ctx.fillStyle = pc(B.terracotta, 0.85);
-  ctx.fillRect(18, 240, 220, 2.5);
-  hatchRect(ctx, rng, 18, 228, 220, 16, P.ink, 0.22, 4, -0.7, 1.2);
-  inkRect(ctx, 18, 228, 220, 16, 2.2, 0.92);
-}
-
-/** Art-deco bay: fluted piers at the tile edges, narrow window, stepped trim and chevrons. */
-function drawDeco(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [40, 34, 26], [P.ochre, P.cream, P.terracotta]);
-
-  // fluted piers at both edges; identical fill at x=0/255 so they meet across the seam
-  for (const px of [0, 212]) {
-    ctx.fillStyle = 'rgb(58, 48, 34)';
-    ctx.fillRect(px, 0, 44, TILE);
-    hatchRect(ctx, rng, px, 0, 44, TILE, P.ink, 0.18, 5, -1.2, 1.2);
-  }
-  for (const gx of [10, 21, 32, 222, 233, 244]) {
-    ctx.fillStyle = pc(P.ink, 0.92);
-    ctx.fillRect(gx - 1.5, 0, 3, TILE);
-    ctx.fillStyle = pc(B.ochre, 0.92);
-    ctx.fillRect(gx + 2, 0, 3, TILE);
-    ctx.fillStyle = pc(B.cream, 0.55);
-    ctx.fillRect(gx + 4, 0, 1.2, TILE);
-  }
-  // bright ochre pier capitals and bases
-  for (const px of [0, 212]) {
-    ctx.fillStyle = pc(B.ochre, 0.97);
-    ctx.fillRect(px + 2, 10, 40, 12);
-    ctx.fillRect(px + 2, 232, 40, 12);
-    ctx.fillStyle = pc(B.cream, 0.65);
-    ctx.fillRect(px + 5, 12, 34, 3);
-    ctx.fillRect(px + 5, 234, 34, 3);
-    hatchRect(ctx, rng, px + 2, 10, 40, 12, P.ink, 0.24, 4, -0.8, 1.2);
-    hatchRect(ctx, rng, px + 2, 232, 40, 12, P.ink, 0.24, 4, -0.8, 1.2);
-    inkRect(ctx, px + 2, 10, 40, 12, 2.2, 0.95);
-    inkRect(ctx, px + 2, 232, 40, 12, 2.2, 0.95);
-  }
-  // seam flute (split across both tile edges) + ink pier borders
-  ctx.fillStyle = pc(P.ink, 0.92);
-  ctx.fillRect(0, 0, 1.5, TILE);
-  ctx.fillRect(TILE - 1.5, 0, 1.5, TILE);
-  ctx.fillRect(43, 24, 3, 206);
-  ctx.fillRect(210, 24, 3, 206);
-  ctx.fillStyle = pc(B.ochre, 0.75);
-  ctx.fillRect(47, 24, 2, 206);
-  ctx.fillRect(206, 24, 2, 206);
-
-  // narrow bright window
-  const wx = 94;
-  const wy = 58;
-  const ww = 68;
-  const wh = 126;
-  glassPane(ctx, rng, wx, wy, ww, wh, GLASS_TOP, GLASS_BOT, 0.28);
-  ctx.fillStyle = pc(B.ochre, 0.88);
-  ctx.fillRect(wx + 4, wy + 6, ww - 8, 16);
-  ctx.fillStyle = pc(B.rose, 0.8);
-  ctx.fillRect(wx + 4, wy + 26, ww - 8, 8);
-  ctx.fillStyle = pc(B.cream, 0.78);
-  ctx.fillRect(wx + 6, wy + wh - 38, ww / 2 - 10, 30);
-  hatchRect(ctx, rng, wx, wy, ww, wh, P.ink, 0.16, 5.5, -1.08, 1.1);
-  ctx.fillStyle = pc(P.ink, 0.95);
-  ctx.fillRect(wx + ww / 2 - 2.5, wy, 5, wh);
-  ctx.fillRect(wx, wy + 48, ww, 5);
-  ctx.fillRect(wx, wy + 88, ww, 4);
-  ctx.fillStyle = pc(B.cream, 0.75);
-  ctx.fillRect(wx + ww / 2 + 2.5, wy, 1.6, wh);
-  frameFill(ctx, wx, wy, ww, wh, B.ochre, 8, 0.97);
-  frameFill(ctx, wx, wy, ww, wh, P.ink, 3, 0.95);
-  ctx.strokeStyle = pc(B.cream, 0.65);
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(wx + 8.5, wy + 8.5, ww - 17, wh - 17);
-  inkRect(ctx, wx, wy, ww, wh, 2.4, 0.95);
-
-  // sunburst rays above the window
-  ctx.strokeStyle = pc(B.ochre, 0.95);
-  ctx.lineWidth = 2.5;
-  for (const rx of [104, 116, 128, 140, 152]) {
-    ctx.beginPath();
-    ctx.moveTo(rx, 14 + Math.abs(rx - 128) * 0.22);
-    ctx.lineTo(rx, 27);
-    ctx.stroke();
-  }
-  // stepped ziggurat trim
-  const upper: Array<[number, number, string]> = [
-    [78, 30, B.ochre],
-    [90, 38, B.cream],
-    [102, 46, B.ochre],
-  ];
-  for (const [sx, sy, col] of upper) {
-    ctx.fillStyle = pc(col, 0.97);
-    ctx.fillRect(sx, sy, TILE - sx * 2, 6.5);
-    ctx.fillStyle = pc(P.ink, 0.5);
-    ctx.fillRect(sx, sy + 4.5, TILE - sx * 2, 2);
-    inkRect(ctx, sx, sy, TILE - sx * 2, 6.5, 1.5, 0.9);
-  }
-  const lower: Array<[number, number, string]> = [
-    [102, 190, B.terracotta],
-    [90, 198, B.cream],
-    [78, 206, B.ochre],
-  ];
-  for (const [sx, sy, col] of lower) {
-    ctx.fillStyle = pc(col, 0.97);
-    ctx.fillRect(sx, sy, TILE - sx * 2, 6.5);
-    ctx.fillStyle = pc(P.ink, 0.5);
-    ctx.fillRect(sx, sy + 4.5, TILE - sx * 2, 2);
-    inkRect(ctx, sx, sy, TILE - sx * 2, 6.5, 1.5, 0.9);
-  }
-  // bright chevron band
-  ctx.strokeStyle = pc(P.ink, 0.95);
-  ctx.lineWidth = 5.5;
-  ctx.beginPath();
-  ctx.moveTo(62, 220);
-  ctx.lineTo(128, 238);
-  ctx.lineTo(194, 220);
-  ctx.stroke();
-  ctx.strokeStyle = pc(B.ochre, 0.97);
-  ctx.lineWidth = 3.4;
-  ctx.beginPath();
-  ctx.moveTo(64, 218.5);
-  ctx.lineTo(128, 235.5);
-  ctx.lineTo(192, 218.5);
-  ctx.stroke();
-  ctx.strokeStyle = pc(B.cream, 0.85);
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(86, 217);
-  ctx.lineTo(128, 228);
-  ctx.lineTo(170, 217);
-  ctx.stroke();
-}
-
-/** Classical civic bay: arched window with fanlight, keystone, bright pilasters and stone courses. */
-function drawCivic(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [43, 42, 39], [P.cream, P.prussian, P.ochre]);
-  runningBond(ctx, rng, 32, 64, B.ochre, 0.62, B.cream, 2);
-
-  // bright cornice band at the top
-  ctx.fillStyle = pc(B.ochre, 0.97);
-  ctx.fillRect(8, 8, TILE - 16, 12);
-  ctx.fillStyle = pc(B.cream, 0.7);
-  ctx.fillRect(12, 11, TILE - 24, 3);
-  hatchRect(ctx, rng, 8, 8, TILE - 16, 12, P.ink, 0.24, 4.5, -0.7, 1.1);
-  inkRect(ctx, 8, 8, TILE - 16, 12, 2.2, 0.95);
-
-  // bright stone pilasters with capitals and bases
-  for (const px of [22, 198]) {
-    ctx.fillStyle = pc(B.stone, 0.97);
-    ctx.fillRect(px, 36, 36, 182);
-    ctx.fillStyle = pc(B.cream, 0.8);
-    ctx.fillRect(px + 4, 40, 5, 174);
-    ctx.fillStyle = pc(P.ink, 0.88);
-    ctx.fillRect(px + 13, 42, 2.5, 170);
-    ctx.fillRect(px + 21, 42, 2.5, 170);
-    ctx.fillRect(px + 29, 42, 2.5, 170);
-    hatchRect(ctx, rng, px, 36, 36, 182, P.ink, 0.18, 4.5, -1.2, 1.2);
-    inkRect(ctx, px, 36, 36, 182, 2.4, 0.95);
-    // capital
-    ctx.fillStyle = pc(B.ochre, 0.97);
-    ctx.fillRect(px - 5, 20, 46, 16);
-    ctx.fillStyle = pc(B.cream, 0.7);
-    ctx.fillRect(px - 2, 23, 40, 4);
-    hatchRect(ctx, rng, px - 5, 20, 46, 16, P.ink, 0.24, 4, -0.8, 1.1);
-    inkRect(ctx, px - 5, 20, 46, 16, 2.2, 0.95);
-    // base
-    ctx.fillStyle = pc(B.ochre, 0.97);
-    ctx.fillRect(px - 5, 214, 46, 16);
-    ctx.fillStyle = pc(B.cream, 0.7);
-    ctx.fillRect(px - 2, 217, 40, 4);
-    hatchRect(ctx, rng, px - 5, 214, 46, 16, P.ink, 0.24, 4, -0.8, 1.1);
-    inkRect(ctx, px - 5, 214, 46, 16, 2.2, 0.95);
-  }
-
-  const cx = 128;
-  const spring = 94;
-  const r = 46;
-  const bottom = 184;
-  const archPath = (): void => {
-    ctx.beginPath();
-    ctx.moveTo(cx - r, bottom);
-    ctx.lineTo(cx - r, spring);
-    ctx.arc(cx, spring, r, Math.PI, 0);
-    ctx.lineTo(cx + r, bottom);
-    ctx.closePath();
-  };
-  const ringPath = (): void => {
-    ctx.beginPath();
-    ctx.moveTo(cx - r - 9, bottom + 4);
-    ctx.lineTo(cx - r - 9, spring);
-    ctx.arc(cx, spring, r + 9, Math.PI, 0);
-    ctx.lineTo(cx + r + 9, bottom + 4);
-    ctx.closePath();
-  };
-  // bright stone surround
-  ctx.save();
-  ringPath();
-  ctx.fillStyle = pc(B.stone, 0.96);
-  ctx.fill();
-  ctx.clip();
-  hatchRect(ctx, rng, cx - r - 9, spring - r - 12, (r + 9) * 2, bottom - spring + r + 16, P.ink, 0.2, 4.2, -1.1, 1.2);
-  ctx.restore();
-  ringPath();
-  ctx.strokeStyle = pc(P.ink, 0.95);
-  ctx.lineWidth = 3.2;
-  ctx.stroke();
-  // voussoir joints
-  ctx.strokeStyle = pc(P.ink, 0.88);
-  ctx.lineWidth = 2.2;
-  for (let i = 1; i < 10; i++) {
-    const a = Math.PI + (i / 10) * Math.PI;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * r, spring + Math.sin(a) * r);
-    ctx.lineTo(cx + Math.cos(a) * (r + 9), spring + Math.sin(a) * (r + 9));
-    ctx.stroke();
-  }
-  // keystone
-  ctx.fillStyle = pc(B.ochre, 0.97);
-  ctx.beginPath();
-  ctx.moveTo(cx - 9, spring - r - 15);
-  ctx.lineTo(cx + 9, spring - r - 15);
-  ctx.lineTo(cx + 6, spring - r - 1);
-  ctx.lineTo(cx - 6, spring - r - 1);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = pc(B.cream, 0.65);
-  ctx.fillRect(cx - 6, spring - r - 13, 12, 4);
-  ctx.strokeStyle = pc(P.ink, 0.95);
-  ctx.lineWidth = 2.4;
-  ctx.stroke();
-
-  // arched bright glazing with interior hints
-  glassPane(ctx, rng, cx - r, spring - r, r * 2, bottom - (spring - r), GLASS_TOP, GLASS_BOT, 0.28, archPath);
-  ctx.save();
-  archPath();
-  ctx.clip();
-  ctx.fillStyle = pc(B.ochre, 0.88);
-  ctx.fillRect(cx - r + 4, spring + 10, 22, bottom - spring - 14);
-  ctx.fillStyle = pc(B.rose, 0.82);
-  ctx.fillRect(cx + 6, spring + 12, 24, 26);
-  ctx.fillStyle = pc(B.cream, 0.8);
-  ctx.fillRect(cx - r + 4, spring - r + 12, r * 2 - 8, 7);
-  ctx.fillStyle = pc(B.teal, 0.85);
-  ctx.fillRect(cx + 6, bottom - 34, r - 14, 22);
-  hatchRect(ctx, rng, cx - r, spring - r, r * 2, bottom - (spring - r), P.ink, 0.16, 5.5, -1.08, 1.1);
-  ctx.restore();
-  // transom bar, centre mullion, fanlight spokes
-  ctx.fillStyle = pc(P.ink, 0.95);
-  ctx.fillRect(cx - r, spring - 2.5, r * 2, 5);
-  ctx.fillRect(cx - 2.5, spring, 5, bottom - spring);
-  ctx.fillStyle = pc(B.ochre, 0.7);
-  ctx.fillRect(cx - r, spring + 2.5, r * 2, 1.6);
-  ctx.fillRect(cx + 2.5, spring, 1.6, bottom - spring);
-  ctx.strokeStyle = pc(P.ink, 0.95);
-  ctx.lineWidth = 3.5;
-  ctx.beginPath();
-  for (const a of [Math.PI * 1.5 - 0.62, Math.PI * 1.5, Math.PI * 1.5 + 0.62]) {
-    ctx.moveTo(cx, spring);
-    ctx.lineTo(cx + Math.cos(a) * r, spring + Math.sin(a) * r);
-  }
-  ctx.stroke();
-  archPath();
-  ctx.strokeStyle = pc(P.ink, 0.95);
-  ctx.lineWidth = 3.5;
-  ctx.stroke();
-
-  // bright stone sill + shadow
-  ctx.fillStyle = pc(B.stone, 0.97);
-  ctx.fillRect(76, 184, 104, 13);
-  ctx.fillStyle = pc(B.cream, 0.75);
-  ctx.fillRect(76, 184, 104, 4);
-  hatchRect(ctx, rng, 76, 184, 104, 13, P.ink, 0.22, 3.8, -0.5, 1.1);
-  inkRect(ctx, 76, 184, 104, 13, 2.2, 0.95);
-  ctx.fillStyle = pc(P.ink, 0.55);
-  ctx.fillRect(80, 199, 96, 5);
-}
-
-/** Brick loft bay with a large bright 3x3 factory window and fire-escape hints. */
-function drawLoft(ctx: CanvasRenderingContext2D, rng: () => number): void {
-  wallBase(ctx, rng, [46, 34, 30], [P.terracotta, P.rose, P.ochre]);
-  runningBond(ctx, rng, 16, 32, B.ochre, 0.68, B.cream, 1.8);
-
-  const fx = 44;
-  const fy = 40;
-  const fw = 168;
-  const fh = 158;
-  const ft = 8;
-  const innerW = fw - ft * 2;
-  const innerH = fh - ft * 2;
-  const paneW = innerW / 3;
-  const paneH = innerH / 3;
-  glassPane(ctx, rng, fx + ft, fy + ft, innerW, innerH, GLASS_TOP, GLASS_BOT, 0.28);
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 3; c++) {
-      const px = fx + ft + c * paneW;
-      const py = fy + ft + r * paneH;
+    for (let c = 0; c < cols; c++) {
+      const x0 = c * unitW + off;
+      const y0 = r * courseH;
       const q = rng();
-      if (q < 0.34) {
-        ctx.fillStyle = pc(B.ochre, 0.9);
-        ctx.fillRect(px + 2, py + 2, paneW - 4, paneH - 4);
-        ctx.fillStyle = pc(B.cream, 0.8);
-        ctx.fillRect(px + 6, py + 6, paneW - 22, 5);
-      } else if (q < 0.6) {
-        ctx.fillStyle = pc(B.teal, 0.8);
-        ctx.fillRect(px + 2, py + 2, paneW - 4, paneH - 4);
-        ctx.fillStyle = pc(B.cream, 0.7);
-        ctx.fillRect(px + 6, py + 8, paneW - 18, 5);
+      if (q < 0.62) {
+        const col = washes[Math.floor(rng() * washes.length)]!;
+        wrapRect(ctx, x0 + 2, y0 + 3, unitW - 4, courseH - 6, pc(col, washAlpha * (0.45 + rng() * 0.65)));
       } else if (q < 0.78) {
-        ctx.fillStyle = pc(B.rose, 0.82);
-        ctx.fillRect(px + 4, py + 6, paneW - 8, paneH * 0.5);
-      } else if (q < 0.9) {
-        ctx.fillStyle = pc(B.prussian, 0.75);
-        ctx.fillRect(px + 4, py + 4, paneW - 8, paneH - 8);
+        wrapRect(ctx, x0 + 2, y0 + 3, unitW - 4, courseH - 6, pc(DARK, 0.16 + rng() * 0.16));
+      }
+      if (rng() < 0.1) {
+        const nx = x0 + 4 + rng() * (unitW - 12);
+        const ny = y0 + 4 + rng() * (courseH - 10);
+        tileWrap(ctx, () => {
+          ctx.strokeStyle = pc(W.chalk, 0.42);
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(nx, ny);
+          ctx.lineTo(nx + 5, ny + 3);
+          ctx.stroke();
+        });
       }
     }
   }
-  hatchRect(ctx, rng, fx + ft, fy + ft, innerW, innerH, P.ink, 0.16, 5.2, -1.08, 1.15);
-  // mullion grid
-  ctx.fillStyle = pc(P.ink, 0.96);
-  for (let i = 1; i < 3; i++) {
-    const mx = fx + ft + i * paneW;
-    const my = fy + ft + i * paneH;
-    ctx.fillRect(mx - 3, fy + ft, 6, innerH);
-    ctx.fillRect(fx + ft, my - 3, innerW, 6);
-  }
-  ctx.fillStyle = pc(B.ochre, 0.75);
-  for (let i = 1; i < 3; i++) {
-    const mx = fx + ft + i * paneW;
-    const my = fy + ft + i * paneH;
-    ctx.fillRect(mx + 3, fy + ft, 2, innerH);
-    ctx.fillRect(fx + ft, my + 3, innerW, 2);
-  }
-  // steel frame + bright ochre liner
-  frameFill(ctx, fx, fy, fw, fh, P.ink, ft, 0.96);
-  ctx.strokeStyle = pc(B.ochre, 0.9);
-  ctx.lineWidth = 2.4;
-  ctx.strokeRect(fx + 10, fy + 10, fw - 20, fh - 20);
-  inkRect(ctx, fx, fy, fw, fh, 2.4, 0.92);
 
-  // bright stone lintel + sill
-  ctx.fillStyle = pc(B.stone, 0.97);
-  ctx.fillRect(34, 24, 188, 12);
-  ctx.fillStyle = pc(B.cream, 0.75);
-  ctx.fillRect(34, 24, 188, 3.5);
-  hatchRect(ctx, rng, 34, 24, 188, 12, P.ink, 0.2, 4, -0.6, 1.1);
-  inkRect(ctx, 34, 24, 188, 12, 2.2, 0.95);
-  ctx.fillStyle = pc(B.stone, 0.97);
-  ctx.fillRect(34, 198, 188, 14);
-  ctx.fillStyle = pc(B.cream, 0.75);
-  ctx.fillRect(34, 198, 188, 4);
-  hatchRect(ctx, rng, 34, 198, 188, 14, P.ink, 0.22, 4, -0.5, 1.1);
-  inkRect(ctx, 34, 198, 188, 14, 2.2, 0.95);
-  ctx.fillStyle = pc(P.ink, 0.6);
-  ctx.fillRect(38, 214, 180, 5);
+  // Bed joints (top of each course) and staggered perp joints, hand-drawn per brick.
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * courseH;
+    const off = (r % 2) * (unitW / 2);
+    for (let c = 0; c < cols; c++) {
+      const x0 = c * unitW + off;
+      const ha = mortarAlpha * (0.68 + rng() * 0.32);
+      const hj = (rng() - 0.5) * 0.9;
+      wrapRect(ctx, x0, y0 - 1.3 + hj, unitW, 2.5, pc(DARK, 0.7));
+      wrapRect(ctx, x0, y0 + 1.1 + hj, unitW, mortarLw * (0.85 + rng() * 0.3), pc(mortar, ha));
+      wrapRect(ctx, x0 + 2, y0 + 1.4 + mortarLw + hj, unitW - 4, 0.9, pc(W.chalk, ha * 0.3));
+      const va = mortarAlpha * (0.6 + rng() * 0.34);
+      const vj = (rng() - 0.5) * 0.9;
+      wrapRect(ctx, x0 + unitW - 1.3 + vj, y0 + 1.6, 2.3, courseH - 2.4, pc(DARK, 0.62));
+      wrapRect(ctx, x0 + unitW + vj, y0 + 2.4, mortarLw * 0.85, courseH - 3.2, pc(mortar, va));
+    }
+  }
+}
 
-  // fire-escape hints: iron landing, railing and drop ladder inked over the glazing
-  ctx.fillStyle = pc(P.ink, 0.96);
-  ctx.fillRect(150, 184, 62, 6);
-  for (const rx of [152, 172, 192, 210]) ctx.fillRect(rx - 1.5, 154, 3, 30);
-  ctx.fillRect(150, 154, 62, 4);
-  ctx.fillRect(166, 86, 4, 156);
-  ctx.fillRect(186, 86, 4, 156);
-  for (let ry = 96; ry < 240; ry += 16) ctx.fillRect(170, ry, 16, 3);
-  // tiny bright highlights on the ladder rails so they read over brick too
-  ctx.fillStyle = pc(B.cream, 0.5);
-  ctx.fillRect(172.5, 90, 1.2, 148);
-  ctx.fillRect(192.5, 90, 1.2, 148);
-  ctx.fillRect(150, 156, 62, 1.2);
+/** Cast-concrete / stone curtain-wall swatch: large 1.25 m precast panels, hand-drawn reveals, bolts and accents. */
+function drawTower(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [41, 42, 44]);
+  const half = TILE / 2;
+
+  // Four large precast panels with subtle neutral cast tones and formwork hatch.
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      const x = c * half;
+      const y = r * half;
+      const light = (r + c) % 2 === 0;
+      ctx.fillStyle = light ? pc(W.light, 0.05) : pc(DARK, 0.14);
+      ctx.fillRect(x + 4, y + 4, half - 8, half - 8);
+      hatchRect(ctx, rng, x + 4, y + 4, half - 8, half - 8, light ? W.line : W.dim, light ? 0.12 : 0.18, 8, -1.12, 1.3);
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 34 + rng() * 40, 22 + rng() * 30, i % 2 === 0 ? W.light : DARK, 0.08 + rng() * 0.07);
+  }
+
+  // Cast-in horizontal accent reveals on the two lighter panels (neutral graphite / cool-grey).
+  for (const [ax, ay, col] of [
+    [22, 62, W.light],
+    [150, 190, W.cool],
+  ] as const) {
+    const segs = jointSegments(rng, 84);
+    handJointH(ctx, segs, ax, ay, col, 0.58, 2.6, 2);
+    ctx.fillStyle = pc(W.chalk, 0.3);
+    ctx.fillRect(ax + 5, ay + 4.4, 74, 1.1);
+  }
+
+  // Vertical weather streaks (wrapped, neutral graphite / chalk).
+  for (let i = 0; i < 7; i++) {
+    const sx = 18 + rng() * (TILE - 36);
+    const sy = rng() * TILE;
+    const len = 55 + rng() * 110;
+    const wd = 4 + rng() * 6;
+    const col = i % 2 === 0 ? W.light : W.dim;
+    const a = 0.16 + rng() * 0.14;
+    tileWrap(ctx, () => {
+      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
+      g.addColorStop(0, pc(col, 0));
+      g.addColorStop(0.38, pc(col, a));
+      g.addColorStop(1, pc(col, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(sx, sy, wd, len);
+    });
+  }
+
+  // Form-tie cone bolts at every panel corner.
+  for (const bx of [24, half - 24, half + 24, TILE - 24]) {
+    for (const by of [24, half - 24, half + 24, TILE - 24]) {
+      ctx.fillStyle = pc(DARK, 0.9);
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.2, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = pc(W.chalk, 0.54);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.3, Math.PI * 0.85, Math.PI * 1.85);
+      ctx.stroke();
+    }
+  }
+
+  // Thin hand-drawn panel reveals (wrapped at the tile edges).
+  const hSeg = jointSegments(rng, TILE);
+  const vSeg = jointSegments(rng, TILE);
+  tileWrap(ctx, () => {
+    handJointV(ctx, vSeg, 0, 0, W.line, 0.54, 2.4, 2.2);
+    handJointV(ctx, vSeg, half, 0, W.cool, 0.54, 2.4, 2.2);
+    handJointH(ctx, hSeg, 0, 0, W.cool, 0.54, 2.4, 2.2);
+    handJointH(ctx, hSeg, 0, half, W.line, 0.54, 2.4, 2.2);
+  });
+}
+
+/** Pale stone / concrete facade swatch: 128 × 64 running-bond panels, hand-drawn seams and faint banding. */
+function drawOffice(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [48, 48, 46]);
+  const ch = 64;
+  const uw = 128;
+  const rows = TILE / ch;
+
+  // Per-panel tone wash + horizontal sedimentary streaks (wrapped, neutral).
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (uw / 2);
+    for (let c = 0; c < 2; c++) {
+      const x0 = c * uw + off;
+      const y0 = r * ch;
+      const q = rng();
+      wrapRect(
+        ctx,
+        x0 + 4,
+        y0 + 4,
+        uw - 8,
+        ch - 9,
+        q < 0.5 ? pc(W.light, 0.04 + q * 0.06) : pc(DARK, 0.1 + (q - 0.5) * 0.16),
+      );
+      for (let k = 0; k < 3; k++) {
+        const sx = x0 + 10 + rng() * 26;
+        const sy = y0 + 14 + k * 15 + rng() * 5;
+        const sl = uw * (0.35 + rng() * 0.42);
+        wrapRect(ctx, sx, sy, sl, 2, pc(k % 2 === 0 ? W.line : W.light, 0.13 + rng() * 0.1));
+      }
+    }
+  }
+
+  // Subtle horizontal pencil bands through the panel mid-heights (hand-drawn).
+  for (const by of [32, 160]) {
+    const segs = jointSegments(rng, TILE);
+    handJointH(ctx, segs, 0, by, W.line, 0.3, 2, 1.8);
+    ctx.fillStyle = pc(W.chalk, 0.18);
+    ctx.fillRect(0, by + 3.2, TILE, 1.1);
+  }
+
+  // Faint neutral stains + small nicks (wrapped).
+  for (let i = 0; i < 5; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 30 + rng() * 46, 20 + rng() * 26, i % 2 ? W.light : DARK, 0.08 + rng() * 0.07);
+  }
+  for (let i = 0; i < 9; i++) {
+    const nx = rng() * TILE;
+    const ny = rng() * TILE;
+    const nl = 4 + rng() * 7;
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(W.chalk, 0.4);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(nx, ny);
+      ctx.lineTo(nx + nl, ny + 2 + nl * 0.3);
+      ctx.stroke();
+    });
+  }
+
+  // Slab joints: hand-drawn horizontal courses + staggered vertical joints.
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * ch;
+    const off = (r % 2) * (uw / 2);
+    const hSegs = jointSegments(rng, TILE);
+    tileWrap(ctx, () => handJointH(ctx, hSegs, 0, y0, W.light, 0.6, 2.4, 2.2));
+    for (let c = 0; c < 2; c++) {
+      const vSegs = jointSegments(rng, ch - 4);
+      tileWrap(ctx, () => handJointV(ctx, vSegs, off + c * uw, y0 + 2, W.line, 0.54, 2.2, 2.2));
+    }
+  }
+}
+
+/** Warm stucco/plaster swatch: neutral trowel sweeps, cracks, faint floor line and corner grime strip. */
+function drawApartment(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [46, 44, 43]);
+
+  // Soft trowel mottling (wrapped, neutral).
+  for (let i = 0; i < 16; i++) {
+    const light = i % 3 !== 0;
+    washBlob(
+      ctx,
+      rng() * TILE,
+      rng() * TILE,
+      24 + rng() * 44,
+      16 + rng() * 26,
+      light ? W.light : DARK,
+      (light ? 0.12 : 0.14) + rng() * 0.07,
+    );
+  }
+
+  // Curved trowel sweeps (wrapped arcs, neutral graphite / chalk).
+  for (let i = 0; i < 30; i++) {
+    const cx = rng() * TILE;
+    const cy = rng() * TILE;
+    const rx = 26 + rng() * 46;
+    const ry = 10 + rng() * 22;
+    const rot = (rng() - 0.5) * 0.9;
+    const a0 = rng() * TAU;
+    const span = 0.4 + rng() * 0.85;
+    const light = i % 4 !== 0;
+    const col = light ? (i % 2 ? W.line : W.chalk) : DARK;
+    const alpha = light ? (i % 3 === 0 ? 0.34 + rng() * 0.14 : 0.5 + rng() * 0.2) : 0.26 + rng() * 0.12;
+    const lw = 1.6 + rng() * 1.5;
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(col, alpha);
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, rot, a0, a0 + span);
+      ctx.stroke();
+    });
+  }
+
+  // Hairline plaster cracks (dark line with light graphite offset, wrapped).
+  for (let i = 0; i < 3; i++) {
+    let x = rng() * TILE;
+    let y = rng() * TILE;
+    let ang = rng() * TAU;
+    const pts: Array<[number, number]> = [[x, y]];
+    for (let k = 0; k < 5; k++) {
+      ang += (rng() - 0.5) * 0.9;
+      x += Math.cos(ang) * (9 + rng() * 12);
+      y += Math.sin(ang) * (9 + rng() * 12);
+      pts.push([x, y]);
+    }
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(W.chalk, 0.55);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0] + 1.4, pts[0]![1] + 1.4);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0] + 1.4, pts[k]![1] + 1.4);
+      ctx.stroke();
+      ctx.strokeStyle = pc(DARK, 0.85);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0], pts[0]![1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
+      ctx.stroke();
+    });
+  }
+
+  // Chipped plaster patches showing a slightly lighter grey base coat (wrapped irregular flakes, neutral).
+  for (let i = 0; i < 3; i++) {
+    const px = 26 + rng() * (TILE - 52);
+    const py = 30 + rng() * (TILE - 60);
+    const pr = 7 + rng() * 6;
+    const pts: Array<[number, number]> = [];
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * TAU;
+      const rr = pr * (0.6 + rng() * 0.55);
+      pts.push([px + Math.cos(a) * rr * 1.35, py + Math.sin(a) * rr * 0.7]);
+    }
+    tileWrap(ctx, () => {
+      ctx.fillStyle = pc(W.mid, 0.5);
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0], pts[0]![1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = pc(DARK, 0.78);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.strokeStyle = pc(W.chalk, 0.58);
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(pts[4]![0], pts[4]![1] + 1.2);
+      ctx.lineTo(pts[5]![0], pts[5]![1] + 1.2);
+      ctx.lineTo(pts[6]![0], pts[6]![1] + 1.2);
+      ctx.stroke();
+    });
+  }
+
+  // Faint horizontal floor line at the swatch edge (wraps cleanly, hand-drawn).
+  const floorSegs = jointSegments(rng, TILE);
+  tileWrap(ctx, () => handJointH(ctx, floorSegs, 0, 0, W.light, 0.62, 2.6, 2.2));
+
+  // Corner grime strip running down the tile edge (wrapped): soft dark band + graphite streaks + stipple.
+  tileWrap(ctx, () => {
+    const g = ctx.createLinearGradient(-22, 0, 22, 0);
+    g.addColorStop(0, pc(W.dim, 0));
+    g.addColorStop(0.42, pc(W.dim, 0.3));
+    g.addColorStop(0.5, pc(DARK, 0.5));
+    g.addColorStop(0.58, pc(W.dim, 0.3));
+    g.addColorStop(1, pc(W.dim, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(-22, 0, 44, TILE);
+  });
+  for (let i = 0; i < 12; i++) {
+    const gx = -15 + rng() * 30;
+    const gy = rng() * TILE;
+    const gl = 26 + rng() * 90;
+    const col = i % 3 === 0 ? W.line : i % 3 === 1 ? W.mid : W.light;
+    const alpha = i % 3 === 2 ? 0.36 + rng() * 0.14 : 0.5 + rng() * 0.22;
+    const lw = 1.3 + rng() * 1.5;
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(col, alpha);
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.bezierCurveTo(gx + 2, gy + gl * 0.35, gx - 2, gy + gl * 0.7, gx + 1, gy + gl);
+      ctx.stroke();
+    });
+  }
+  for (let i = 0; i < 40; i++) {
+    const gx = -18 + rng() * 36;
+    const gy = rng() * TILE;
+    wrapRect(ctx, gx, gy, 1.6 + rng() * 1.6, 1.6 + rng() * 1.6, pc(i % 3 === 0 ? W.dim : DARK, 0.55));
+  }
+}
+
+/** Weathered brick swatch: running-bond courses, neutral mortar lines, graphite washes, chips and a steel patch. */
+function drawIndustrial(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [43, 41, 40]);
+  brickWall(ctx, rng, {
+    courseH: 16,
+    unitW: 32,
+    mortar: W.light,
+    mortarAlpha: 0.5,
+    mortarLw: 2.1,
+    washes: [W.mid, W.dim, W.light, W.dim],
+    washAlpha: 0.24,
+  });
+
+  // Soot + damp weathering (wrapped neutral washes).
+  for (const [x, y, rx, ry, col, a] of [
+    [56, 66, 54, 40, DARK, 0.42],
+    [184, 150, 60, 46, DARK, 0.4],
+    [96, 206, 46, 34, W.dim, 0.26],
+    [212, 44, 42, 32, W.dim, 0.28],
+    [150, 226, 38, 30, W.mid, 0.18],
+  ] as const) {
+    washBlob(ctx, x, y, rx, ry, col, a);
+  }
+
+  // Vertical damp streaks (wrapped neutral graphite).
+  for (let i = 0; i < 6; i++) {
+    const sx = 16 + rng() * (TILE - 32);
+    const sy = rng() * TILE;
+    const len = 34 + rng() * 80;
+    const wd = 4 + rng() * 5;
+    const col = i % 2 ? W.dim : W.mid;
+    const a = 0.26 + rng() * 0.16;
+    tileWrap(ctx, () => {
+      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
+      g.addColorStop(0, pc(col, 0));
+      g.addColorStop(0.35, pc(col, a));
+      g.addColorStop(1, pc(col, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(sx, sy, wd, len);
+    });
+  }
+
+  // Chipped mortar corners + hairline cracks (neutral).
+  for (let i = 0; i < 14; i++) {
+    const cx = rng() * TILE;
+    const cy = Math.round(rng() * 16) * 16;
+    const cw = 5 + rng() * 8;
+    tileWrap(ctx, () => {
+      ctx.fillStyle = pc(DARK, 0.78);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + cw, cy + 2);
+      ctx.lineTo(cx + cw * 0.55, cy + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = pc(W.chalk, 0.42);
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + cw, cy + 2);
+      ctx.stroke();
+    });
+  }
+  for (let i = 0; i < 3; i++) {
+    const x0 = 20 + rng() * (TILE - 40);
+    const y0 = 20 + rng() * (TILE - 40);
+    const pts: Array<[number, number]> = [[x0, y0]];
+    let x = x0;
+    let y = y0;
+    let ang = Math.PI / 2 + (rng() - 0.5) * 0.8;
+    for (let k = 0; k < 4; k++) {
+      ang += (rng() - 0.5) * 0.9;
+      x += Math.cos(ang) * (8 + rng() * 10);
+      y += Math.sin(ang) * (8 + rng() * 10);
+      pts.push([x, y]);
+    }
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(DARK, 0.88);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0], pts[0]![1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
+      ctx.stroke();
+      ctx.strokeStyle = pc(W.line, 0.38);
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0] + 1.6, pts[0]![1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0] + 1.6, pts[k]![1]);
+      ctx.stroke();
+    });
+  }
+
+  // Riveted steel cover plate: low-contrast neutral steel, dense pencil cross-hatch, no bright frame.
+  const sx = 148;
+  const sy = 86;
+  const sw = 58;
+  const sh = 38;
+  ctx.fillStyle = pc(DARK, 0.55);
+  ctx.fillRect(sx - 4, sy + 3, sw + 8, sh + 5);
+  const sg = ctx.createLinearGradient(sx, sy, sx + sw, sy + sh);
+  sg.addColorStop(0, 'rgb(92, 99, 106)');
+  sg.addColorStop(0.55, 'rgb(74, 80, 86)');
+  sg.addColorStop(1, 'rgb(56, 61, 66)');
+  ctx.fillStyle = sg;
+  ctx.fillRect(sx, sy, sw, sh);
+  hatchRect(ctx, rng, sx + 1, sy + 1, sw - 2, sh - 2, W.light, 0.46, 4.4, -1.05, 1.3);
+  hatchRect(ctx, rng, sx + 1, sy + 1, sw - 2, sh - 2, W.dim, 0.5, 5.6, 0.35, 1.4);
+  hatchRect(ctx, rng, sx + 1, sy + 1, sw - 2, sh - 2, DARK, 0.4, 6.8, 1.1, 1.2);
+  // Subtle bevel: a dim top-left highlight only, dark bottom/right shadow, no bright outline.
+  ctx.fillStyle = pc(W.line, 0.4);
+  ctx.fillRect(sx + 2, sy + 2, sw - 4, 1.6);
+  ctx.fillRect(sx + 2, sy + 2, 1.6, sh - 4);
+  ctx.fillStyle = pc(DARK, 0.82);
+  ctx.fillRect(sx, sy + sh - 2.4, sw, 2.4);
+  ctx.fillRect(sx + sw - 2.4, sy, 2.4, sh);
+  ctx.strokeStyle = pc(DARK, 0.85);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+  for (const [rx, ry] of [
+    [sx + 9, sy + 9],
+    [sx + sw - 9, sy + 9],
+    [sx + 9, sy + sh - 9],
+    [sx + sw - 9, sy + sh - 9],
+  ] as const) {
+    ctx.fillStyle = pc(DARK, 0.9);
+    ctx.beginPath();
+    ctx.arc(rx, ry, 3, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = pc(W.chalk, 0.66);
+    ctx.beginPath();
+    ctx.arc(rx - 1, ry - 1, 1.5, 0, TAU);
+    ctx.fill();
+  }
+}
+
+/** Painted plaster + tiled wainscot swatch: faint neutral stripes, dado rail, tile lines and chipped paint. */
+function drawShop(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [44, 42, 43]);
+
+  const dadoY = 176;
+  const tileTop = 186;
+  const tileH = 30;
+  const tileW = 32;
+  const tileBottom = tileTop + tileH * 2;
+
+  // Upper wall: faint neutral stripes with hand-drawn pinstripes.
+  for (let k = 0; k < TILE / tileW; k++) {
+    const x = k * tileW;
+    ctx.fillStyle = k % 2 === 0 ? pc(W.light, 0.08) : pc(DARK, 0.16);
+    ctx.fillRect(x, 0, tileW, dadoY);
+    ctx.fillStyle = pc(DARK, 0.42);
+    ctx.fillRect(x - 1.5, 0, 3, dadoY);
+    ctx.fillStyle = pc(W.line, 0.55);
+    ctx.fillRect(x + 1.5, 0, 2, dadoY);
+    if (k % 2 === 0) {
+      ctx.fillStyle = pc(W.dim, 0.34);
+      ctx.fillRect(x + 3.5, 0, 1.2, dadoY);
+    }
+  }
+  for (let i = 0; i < 9; i++) {
+    washBlob(ctx, rng() * TILE, rng() * dadoY, 30 + rng() * 40, 20 + rng() * 30, i % 2 ? W.light : DARK, 0.08 + rng() * 0.08);
+  }
+
+  // Chipped paint flakes on the plaster (wrapped irregular flakes, neutral).
+  for (let i = 0; i < 3; i++) {
+    const px = rng() * TILE;
+    const py = 20 + rng() * (dadoY - 60);
+    const pr = 5 + rng() * 5;
+    const pts: Array<[number, number]> = [];
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * TAU;
+      const rr = pr * (0.6 + rng() * 0.55);
+      pts.push([px + Math.cos(a) * rr * 1.35, py + Math.sin(a) * rr * 0.7]);
+    }
+    tileWrap(ctx, () => {
+      ctx.fillStyle = pc(W.mid, 0.5);
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0], pts[0]![1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = pc(DARK, 0.78);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.strokeStyle = pc(W.chalk, 0.5);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(pts[4]![0], pts[4]![1] + 1.2);
+      ctx.lineTo(pts[5]![0], pts[5]![1] + 1.2);
+      ctx.lineTo(pts[6]![0], pts[6]![1] + 1.2);
+      ctx.stroke();
+    });
+  }
+  // A few vertical damp drips below the upper wall (neutral graphite).
+  for (let i = 0; i < 4; i++) {
+    const sx = 16 + rng() * (TILE - 32);
+    const sy = 10 + rng() * 100;
+    const len = 18 + rng() * 34;
+    const wd = 3 + rng() * 3;
+    const col = i % 2 ? W.mid : W.line;
+    const a = 0.42 + rng() * 0.16;
+    tileWrap(ctx, () => {
+      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
+      g.addColorStop(0, pc(col, 0));
+      g.addColorStop(0.4, pc(col, a));
+      g.addColorStop(1, pc(col, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(sx, sy, wd, len);
+    });
+  }
+
+  // Dado rail: light neutral trim band between ink rules (hand-drawn).
+  const dadoSegs = jointSegments(rng, TILE);
+  handJointH(ctx, dadoSegs, 0, dadoY, W.light, 0.7, 4.2, 2.2);
+  ctx.fillStyle = pc(W.chalk, 0.5);
+  ctx.fillRect(0, dadoY + 1.1, TILE, 1.2);
+  ctx.fillStyle = pc(DARK, 0.8);
+  ctx.fillRect(0, dadoY + 4.8, TILE, 2);
+  ctx.fillStyle = pc(W.dim, 0.55);
+  ctx.fillRect(0, dadoY + 7.6, TILE, 1.6);
+
+  // Wainscot: two rows of glazed tiles with subtle neutral washes and glaze glints.
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < TILE / tileW; c++) {
+      const x = c * tileW;
+      const y = tileTop + r * tileH;
+      const q = rng();
+      ctx.fillStyle =
+        q < 0.4
+          ? pc(W.light, 0.06 + q * 0.1)
+          : q < 0.75
+            ? pc(DARK, 0.1 + (q - 0.4) * 0.16)
+            : pc(DARK, 0.18 + (q - 0.75) * 0.2);
+      ctx.fillRect(x + 2, y + 2, tileW - 4, tileH - 4);
+      if (rng() < 0.6) {
+        const gx = x + 5 + rng() * 10;
+        const ga = 0.4 + rng() * 0.2;
+        ctx.strokeStyle = pc(W.chalk, ga);
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(gx, y + 21);
+        ctx.lineTo(gx + 9, y + 7);
+        ctx.stroke();
+      }
+    }
+  }
+  // Grout lines (hand-drawn).
+  for (let c = 0; c < TILE / tileW; c++) {
+    const segs = jointSegments(rng, tileBottom - tileTop);
+    tileWrap(ctx, () => handJointV(ctx, segs, c * tileW, tileTop, W.light, 0.56, 1.9, 2));
+  }
+  for (let r = 0; r <= 2; r++) {
+    const y = tileTop + r * tileH;
+    ctx.fillStyle = pc(DARK, 0.74);
+    ctx.fillRect(0, y - 2, TILE, 2);
+    ctx.fillStyle = pc(W.line, 0.56);
+    ctx.fillRect(0, y, TILE, 1.9);
+  }
+
+  // Base trim at the bottom edge of the swatch (skirting / floor line).
+  ctx.fillStyle = pc(DARK, 0.78);
+  ctx.fillRect(0, tileBottom, TILE, 2);
+  ctx.fillStyle = pc(W.light, 0.68);
+  ctx.fillRect(0, tileBottom + 2, TILE, 4);
+  ctx.fillStyle = pc(W.mid, 0.6);
+  ctx.fillRect(0, tileBottom + 6, TILE, 2);
+  ctx.fillStyle = pc(DARK, 0.78);
+  ctx.fillRect(0, tileBottom + 8, TILE, 2);
+}
+
+/** Fluted deco stone swatch: 16 reeded ribs, soft neutral shading and a chevron / stepped trim band. */
+function drawDeco(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [46, 45, 42]);
+  const rib = 16;
+
+  // Reeded ribs: per-rib shading gradient + crisp groove and neutral chalk ridge.
+  for (let k = 0; k < TILE / rib; k++) {
+    const x = k * rib;
+    const g = ctx.createLinearGradient(x, 0, x + rib, 0);
+    g.addColorStop(0, pc(DARK, 0.44));
+    g.addColorStop(0.3, pc(DARK, 0.06));
+    g.addColorStop(0.55, pc(W.mid, 0.22));
+    g.addColorStop(0.72, pc(W.chalk, 0.26));
+    g.addColorStop(1, pc(DARK, 0.36));
+    ctx.fillStyle = g;
+    ctx.fillRect(x, 0, rib, TILE);
+    ctx.fillStyle = pc(DARK, 0.84);
+    ctx.fillRect(x, 0, 2.2, TILE);
+    ctx.fillStyle = pc(W.line, 0.52);
+    ctx.fillRect(x + 7, 0, 2.4, TILE);
+    ctx.fillStyle = pc(W.chalk, 0.44);
+    ctx.fillRect(x + 8.1, 0, 1, TILE);
+  }
+
+  // Subtle weathering: vertical streaks (neutral).
+  for (let i = 0; i < 6; i++) {
+    const sx = 12 + rng() * (TILE - 24);
+    const sy = rng() * TILE;
+    const len = 40 + rng() * 90;
+    const wd = 5 + rng() * 6;
+    const col = i % 2 ? W.dim : DARK;
+    const a = 0.2 + rng() * 0.12;
+    tileWrap(ctx, () => {
+      const g = ctx.createLinearGradient(0, sy, 0, sy + len);
+      g.addColorStop(0, pc(col, 0));
+      g.addColorStop(0.4, pc(col, a));
+      g.addColorStop(1, pc(col, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(sx, sy, wd, len);
+    });
+  }
+  // Chipped ridges (chalk tick + dark shadow).
+  for (let i = 0; i < 10; i++) {
+    const cx = rng() * TILE;
+    const cy = rng() * TILE;
+    const cw = 5 + rng() * 7;
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(W.chalk, 0.42);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + cw, cy + 2.5);
+      ctx.stroke();
+      ctx.strokeStyle = pc(DARK, 0.72);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 1.8);
+      ctx.lineTo(cx + cw * 0.8, cy + 3.8);
+      ctx.stroke();
+    });
+  }
+
+  // Chevron / stepped trim band (64 px period in x, wraps seamlessly, neutral pencil).
+  const bandTop = 104;
+  const bandBot = 158;
+  for (const ry of [bandTop, bandBot]) {
+    const segs = jointSegments(rng, TILE);
+    handJointH(ctx, segs, 0, ry, W.light, 0.54, 2.2, 2);
+    ctx.fillStyle = pc(W.chalk, 0.34);
+    ctx.fillRect(0, ry + 0.6, TILE, 1);
+  }
+  const chevron = (dy: number, col: string, alpha: number, lw: number): void => {
+    ctx.strokeStyle = pc(col, alpha);
+    ctx.lineWidth = lw;
+    ctx.lineJoin = 'miter';
+    ctx.beginPath();
+    for (let i = 0; i <= 9; i++) {
+      const x = i * 32 - 32;
+      const y = 131 + dy + (i % 2 === 0 ? -12 : 12);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  };
+  chevron(-7, W.mid, 0.62, 2);
+  chevron(0, DARK, 0.82, 6.4);
+  chevron(0, W.line, 0.85, 3.2);
+  chevron(0, W.chalk, 0.6, 1.2);
+
+  // Short stepped key blocks above the peaks (neutral).
+  for (let i = 0; i < 4; i++) {
+    const px = 32 + i * 64;
+    ctx.fillStyle = pc(W.line, 0.66);
+    ctx.fillRect(px - 7, 107.6, 14, 3.2);
+    ctx.fillStyle = pc(DARK, 0.7);
+    ctx.fillRect(px - 7, 110.8, 14, 1.5);
+  }
+}
+
+/** Civic ashlar swatch: large neutral stone blocks, hand-drawn joints, lifting holes and pencil hatching. */
+function drawCivic(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [50, 50, 49]);
+  const ch = 64;
+  const uw = 128;
+  const rows = TILE / ch;
+
+  // Blocks: neutral tone wash, top-lit bevel, pencil hatching, chisel marks and lifting holes.
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (uw / 2);
+    for (let c = 0; c < 2; c++) {
+      const x0 = c * uw + off;
+      const y0 = r * ch;
+      const q = rng();
+      const warm = q < 0.5;
+      const bx = x0 + 4;
+      const by = y0 + 4;
+      const bw = uw - 8;
+      const bh = ch - 9;
+      const wash = warm ? pc(W.light, 0.06 + q * 0.08) : pc(DARK, 0.08 + (q - 0.5) * 0.12);
+      const hatchA = 0.5 + rng() * 0.2;
+      const chisels: Array<[number, number, number]> = [];
+      for (let k = 0; k < 3; k++) chisels.push([bx + 10 + rng() * (bw - 34), by + 10 + rng() * (bh - 22), 8 + rng() * 10]);
+      const holes: Array<[number, number]> = [
+        [bx + 22, by + bh - 18],
+        [bx + bw - 22, by + 16],
+      ];
+      tileWrap(ctx, () => {
+        ctx.fillStyle = wash;
+        ctx.fillRect(bx, by, bw, bh);
+        const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+        g.addColorStop(0, pc(W.chalk, 0.12));
+        g.addColorStop(0.45, pc(W.chalk, 0));
+        g.addColorStop(1, pc(DARK, 0.3));
+        ctx.fillStyle = g;
+        ctx.fillRect(bx, by, bw, bh);
+        // Fine ink hatching + a few light graphite strokes.
+        hatchRect(ctx, rng, bx, by, bw, bh, DARK, hatchA, 5.8, -1.02, 1.4);
+        hatchRect(ctx, rng, bx, by, bw, bh, W.mid, 0.24, 9.5, 0.72, 1.3);
+        for (const [cx, cy, cl] of chisels) {
+          ctx.strokeStyle = pc(W.chalk, 0.42);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + cl, cy - cl * 0.35);
+          ctx.stroke();
+        }
+        for (const [hx, hy] of holes) {
+          ctx.fillStyle = pc(DARK, 0.9);
+          ctx.beginPath();
+          ctx.arc(hx, hy, 3, 0, TAU);
+          ctx.fill();
+          ctx.strokeStyle = pc(W.line, 0.5);
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(hx, hy, 3.9, 0.2, Math.PI - 0.2);
+          ctx.stroke();
+        }
+      });
+    }
+  }
+
+  // Large ashlar joints: hand-drawn horizontal beds and staggered perp joints.
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (uw / 2);
+    const y0 = r * ch;
+    for (let c = 0; c < 2; c++) {
+      const x0 = c * uw + off;
+      const ha = 0.56 + rng() * 0.12;
+      const hSegs = jointSegments(rng, uw);
+      tileWrap(ctx, () => handJointH(ctx, hSegs, x0, y0, W.light, ha, 2.6, 2.6));
+      const va = 0.5 + rng() * 0.12;
+      const vSegs = jointSegments(rng, ch - 4);
+      tileWrap(ctx, () => handJointV(ctx, vSegs, x0, y0 + 2, W.line, va, 2.2, 2.4));
+      wrapRect(ctx, x0 + 6, y0 + 5.2, uw - 12, 1.4, pc(W.dim, 0.36));
+    }
+  }
+
+  // Soft weathering + corner chips along the bed joints (wrapped, neutral).
+  for (let i = 0; i < 6; i++) {
+    washBlob(ctx, rng() * TILE, rng() * TILE, 28 + rng() * 36, 18 + rng() * 24, i % 2 ? DARK : W.light, 0.08 + rng() * 0.07);
+  }
+  for (let i = 0; i < 8; i++) {
+    const cx = rng() * TILE;
+    const cy = Math.floor(rng() * 4) * ch;
+    const len = 5 + rng() * 7;
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(W.chalk, 0.42);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + len, cy + 2.2);
+      ctx.stroke();
+    });
+  }
+}
+
+/** Old brick swatch: running bond, light neutral mortar, grey headers, soot and low-contrast stone repairs. */
+function drawLoft(ctx: CanvasRenderingContext2D, rng: () => number): void {
+  swatchBase(ctx, rng, [45, 43, 41]);
+  brickWall(ctx, rng, {
+    courseH: 16,
+    unitW: 32,
+    mortar: W.light,
+    mortarAlpha: 0.58,
+    mortarLw: 2.1,
+    washes: [W.mid, W.dim, W.light, W.dim],
+    washAlpha: 0.26,
+  });
+
+  // Scattered cooler grey header bricks through the bond (subtle cool-grey tone).
+  for (let i = 0; i < 9; i++) {
+    const c = Math.floor(rng() * 8);
+    const r = Math.floor(rng() * 16);
+    const off = (r % 2) * 16;
+    wrapRect(ctx, c * 32 + off + 2, r * 16 + 3, 28, 10, pc(W.cool, 0.22 + rng() * 0.12));
+  }
+
+  // Soot / weather washes (wrapped neutral).
+  for (const [x, y, rx, ry, col, a] of [
+    [70, 40, 60, 40, DARK, 0.4],
+    [190, 190, 64, 44, DARK, 0.38],
+    [140, 86, 46, 34, W.dim, 0.26],
+    [40, 170, 40, 30, W.mid, 0.2],
+  ] as const) {
+    washBlob(ctx, x, y, rx, ry, col, a);
+  }
+
+  // Stone repair patches: low-contrast grey tone only, hatched and jointed (no bright rims or frames).
+  const patch = (px: number, py: number, pw: number, ph: number): void => {
+    ctx.fillStyle = 'rgb(82, 80, 76)';
+    ctx.fillRect(px, py, pw, ph);
+    const g = ctx.createLinearGradient(px, py, px + pw, py + ph);
+    g.addColorStop(0, pc(W.chalk, 0.16));
+    g.addColorStop(0.5, pc(W.chalk, 0));
+    g.addColorStop(1, pc(DARK, 0.28));
+    ctx.fillStyle = g;
+    ctx.fillRect(px, py, pw, ph);
+    hatchRect(ctx, rng, px + 1, py + 1, pw - 2, ph - 2, DARK, 0.3, 4.6, -1.05, 1.3);
+    hatchRect(ctx, rng, px + 1, py + 1, pw - 2, ph - 2, W.mid, 0.32, 5.4, 0.85, 1.3);
+    ctx.fillStyle = pc(DARK, 0.7);
+    ctx.fillRect(px, py + ph - 2.2, pw, 2.2);
+    ctx.fillRect(px + pw - 2.2, py, 2.2, ph);
+    ctx.fillStyle = pc(W.dim, 0.55);
+    ctx.fillRect(px, py, pw, 1.4);
+    ctx.fillRect(px, py, 1.4, ph);
+  };
+  patch(96, 112, 64, 32);
+  // Split the big repair into two stone blocks with a mortar joint.
+  ctx.fillStyle = pc(DARK, 0.7);
+  ctx.fillRect(127, 114, 2.4, 28);
+  ctx.fillStyle = pc(W.dim, 0.5);
+  ctx.fillRect(129.4, 115, 1.2, 26);
+  patch(192, 64, 32, 16);
+
+  // Worn mortar ticks at the bed joints + hairline cracks (neutral).
+  for (let i = 0; i < 16; i++) {
+    const nx = rng() * TILE;
+    const ny = Math.round(rng() * 16) * 16 + 2;
+    const nl = 4 + rng() * 7;
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(W.chalk, 0.55);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(nx, ny);
+      ctx.lineTo(nx + nl, ny - 0.8);
+      ctx.stroke();
+    });
+  }
+  for (let i = 0; i < 3; i++) {
+    const x0 = 20 + rng() * (TILE - 40);
+    const y0 = 20 + rng() * (TILE - 40);
+    const pts: Array<[number, number]> = [[x0, y0]];
+    let x = x0;
+    let y = y0;
+    let ang = Math.PI / 2 + (rng() - 0.5) * 0.7;
+    for (let k = 0; k < 4; k++) {
+      ang += (rng() - 0.5) * 0.8;
+      x += Math.cos(ang) * (7 + rng() * 9);
+      y += Math.sin(ang) * (7 + rng() * 9);
+      pts.push([x, y]);
+    }
+    tileWrap(ctx, () => {
+      ctx.strokeStyle = pc(DARK, 0.88);
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0], pts[0]![1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0], pts[k]![1]);
+      ctx.stroke();
+      ctx.strokeStyle = pc(W.line, 0.36);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]![0] + 1.5, pts[0]![1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k]![0] + 1.5, pts[k]![1]);
+      ctx.stroke();
+    });
+  }
 }
 
 const FACADES: Record<BuildingStyle, { seed: number; draw: (ctx: CanvasRenderingContext2D, rng: () => number) => void }> = {
@@ -1365,9 +1366,10 @@ const FACADES: Record<BuildingStyle, { seed: number; draw: (ctx: CanvasRendering
 };
 
 /**
- * Per-style facade tiles, each one architectural bay wide × one floor tall and
- * seamlessly tileable (RepeatWrapping both axes, SRGB). Buildings tile them
- * baysW/baysD across and floors up.
+ * Per-style wall material swatches: seamless 256 px tiles representing roughly
+ * 2.5 m × 2.5 m of wall (RepeatWrapping both axes, SRGB). Near-neutral graphite
+ * bases + linework only, so the sketch pass renders them as paper + ink/graphite
+ * material drawings (no windows, doors, signs or colour fills).
  */
 export function createFacadeTextures(): Record<BuildingStyle, THREE.CanvasTexture> {
   const out = {} as Record<BuildingStyle, THREE.CanvasTexture>;
@@ -1380,80 +1382,49 @@ export function createFacadeTextures(): Record<BuildingStyle, THREE.CanvasTextur
   return out;
 }
 
-/** Sparse generic lit-window facade tile for the distant skyline (coloured-pencil palette on dark ink). */
+/** Sparse skyline facade tile: quiet neutral wall + one small dusty-blue lit window. */
 export function createWindowTexture(): THREE.CanvasTexture {
   const rng = makeRng(4411);
   const { canvas, ctx } = canvas2d(TILE, TILE);
-  wallBase(ctx, rng, [26, 29, 38], [P.prussian, P.teal, P.ochre]);
+  swatchBase(ctx, rng, [42, 43, 45]);
 
-  // bright ledge lines across the tile (wrap cleanly)
-  ctx.fillStyle = pc(B.ochre, 0.88);
-  ctx.fillRect(0, 34, TILE, 3.5);
-  ctx.fillRect(0, 236, TILE, 3.5);
-  ctx.fillStyle = pc(P.ink, 0.92);
-  ctx.fillRect(0, 37.5, TILE, 2);
-  ctx.fillRect(0, 239.5, TILE, 2);
-  ctx.fillStyle = pc(B.cream, 0.55);
-  ctx.fillRect(0, 32, TILE, 1.5);
-  ctx.fillRect(0, 234, TILE, 1.5);
+  // Hand-drawn floor courses wrap cleanly across the tile.
+  handJointH(ctx, jointSegments(rng, TILE), 0, 96, W.line, 0.72, 2.2, 2);
+  handJointH(ctx, jointSegments(rng, TILE), 0, 224, W.mid, 0.5, 1.8, 1.8);
+  handJointV(ctx, jointSegments(rng, TILE), 196, 0, W.mid, 0.42, 1.8, 1.8);
 
-  // one large bright warm lit window
-  const wx = 70;
-  const wy = 60;
-  const ww = 116;
-  const wh = 100;
-  glassPane(ctx, rng, wx, wy, ww, wh, WARM_TOP, WARM_BOT, 0.28);
-  ctx.fillStyle = pc(B.rose, 0.86);
-  ctx.fillRect(wx + 6, wy + 6, 26, wh - 12);
-  ctx.fillStyle = pc(B.ochre, 0.85);
-  ctx.fillRect(wx + 38, wy + 12, 32, 24);
-  ctx.fillStyle = pc(B.cream, 0.85);
-  ctx.fillRect(wx + 80, wy + 8, 26, 10);
-  ctx.fillStyle = pc(B.terracotta, 0.86);
-  ctx.fillRect(wx + 64, wy + wh - 40, 40, 30);
-  hatchRect(ctx, rng, wx, wy, ww, wh, P.ink, 0.16, 5.5, -1.08, 1.1);
-  ctx.fillStyle = pc(P.ink, 0.96);
-  ctx.fillRect(wx + ww / 2 - 3, wy, 6, wh);
-  ctx.fillRect(wx, wy + wh * 0.52 - 2.5, ww, 5);
-  ctx.fillStyle = pc(B.ochre, 0.8);
-  ctx.fillRect(wx + ww / 2 + 3, wy, 2, wh);
-  ctx.fillRect(wx, wy + wh * 0.52 + 2.5, ww, 1.8);
-  frameFill(ctx, wx, wy, ww, wh, P.ink, 6, 0.96);
-  ctx.strokeStyle = pc(B.ochre, 0.92);
-  ctx.lineWidth = 2.2;
-  ctx.strokeRect(wx + 8, wy + 8, ww - 16, wh - 16);
-  inkRect(ctx, wx, wy, ww, wh, 2.2, 0.92);
-  // bright sill
-  ctx.fillStyle = pc(B.ochre, 0.97);
-  ctx.fillRect(wx - 8, wy + wh, ww + 16, 9);
-  ctx.fillStyle = pc(B.cream, 0.7);
-  ctx.fillRect(wx - 6, wy + wh + 2, ww + 12, 2.5);
-  inkRect(ctx, wx - 8, wy + wh, ww + 16, 9, 2, 0.92);
-
-  // one smaller bright teal lit window lower-right
-  const sx = 164;
-  const sy = 172;
-  const sw = 60;
-  const sh = 56;
-  glassPane(ctx, rng, sx, sy, sw, sh, GLASS_TOP, GLASS_BOT, 0.26);
-  ctx.fillStyle = pc(B.cream, 0.85);
-  ctx.fillRect(sx + 6, sy + 6, sw - 12, 12);
-  ctx.fillStyle = pc(B.rose, 0.82);
-  ctx.fillRect(sx + 8, sy + sh - 24, sw - 16, 16);
-  hatchRect(ctx, rng, sx, sy, sw, sh, P.ink, 0.16, 5, -1.08, 1.1);
-  ctx.fillStyle = pc(P.ink, 0.96);
-  ctx.fillRect(sx + sw / 2 - 2.5, sy, 5, sh);
-  ctx.fillStyle = pc(B.ochre, 0.75);
-  ctx.fillRect(sx + sw / 2 + 2.5, sy, 1.8, sh);
-  frameFill(ctx, sx, sy, sw, sh, P.ink, 5, 0.96);
-  ctx.strokeStyle = pc(B.ochre, 0.88);
-  ctx.lineWidth = 1.8;
-  ctx.strokeRect(sx + 7, sy + 7, sw - 14, sh - 14);
-  inkRect(ctx, sx, sy, sw, sh, 2, 0.92);
+  // One small recessed window with muted blue glazing (~1.2 m × 3 m on a tall box).
+  const wx = 58;
+  const wy = 130;
+  const ww = 48;
+  const wh = 62;
+  ctx.fillStyle = pc(W.dim, 0.9);
+  ctx.fillRect(wx - 5, wy - 5, ww + 10, wh + 10);
+  const g = ctx.createLinearGradient(0, wy, 0, wy + wh);
+  g.addColorStop(0, 'rgb(90, 120, 136)');
+  g.addColorStop(1, 'rgb(60, 84, 102)');
+  ctx.fillStyle = g;
+  ctx.fillRect(wx, wy, ww, wh);
+  ctx.fillStyle = pc(W.light, 0.32);
+  ctx.beginPath();
+  ctx.moveTo(wx + 3, wy + 3);
+  ctx.lineTo(wx + ww * 0.46, wy + 3);
+  ctx.lineTo(wx + 3, wy + wh * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = pc(P.ink, 0.95);
+  ctx.fillRect(wx + ww / 2 - 2, wy, 4, wh);
+  ctx.fillRect(wx, wy + wh * 0.48 - 2, ww, 4);
+  frameFill(ctx, wx, wy, ww, wh, P.ink, 4, 0.95);
+  ctx.fillStyle = pc(W.light, 0.85);
+  ctx.fillRect(wx - 7, wy + wh + 4, ww + 14, 3.5);
+  ctx.fillStyle = pc(P.ink, 0.85);
+  ctx.fillRect(wx - 7, wy + wh + 7.5, ww + 14, 2);
+  inkRect(ctx, wx, wy, ww, wh, 2, 0.9);
 
   const tex = toTexture(canvas, true);
-  // The skyline boxes have 0..1 face UVs, so bake a tile count to keep marks window-sized.
-  tex.repeat.set(2, 10);
+  // The skyline boxes have 0..1 face UVs, so bake a sparse tile count.
+  tex.repeat.set(2, 6);
   return tex;
 }
 
